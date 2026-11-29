@@ -268,6 +268,14 @@ const homeworkIn = gas.homework || {};
 }
 
 console.log(`   GAS v${gas.version} · ${rows.length}명 · kimbap ${Object.keys(kimbapIn).length} · homework ${Object.keys(homeworkIn).length}\n`);
+
+// 관리자 화면에도 띄울 경고 (cohorts.sync_warnings). 로그 한 줄로는 아무도 못 본다 —
+// 시트의 '3기' 표식이 사라졌는데 로그 경고뿐이라 며칠을 몰랐다 (2026-11).
+// 매 동기화마다 덮어쓰므로, 고치면 다음 동기화에 사라진다.
+const syncWarnings = [];
+// 기수 ID 를 직접 넣어 돌린 경우에도 본다 — 표식이 없으면 다음 자동 실행이 위험하다
+if (!gas.cohortHint) syncWarnings.push('no-cohort-hint');
+if (gas.kimbapReason) syncWarnings.push(`kimbap:${gas.kimbapReason}`);
 // 김밥 탭을 못 읽었으면 GAS(v35~)가 이유를 준다. 예전에는 조용히 0건이라
 // DG 에서는 열흘 동안 새 신청도 취소도 안 들어온 것을 아무도 몰랐다.
 if (gas.kimbapReason) {
@@ -716,11 +724,43 @@ if (homeworkCutoff) {
 //   빈 값 · 알 수 없는 값 → 판별 불가
 //
 // new Date('3기').toISOString() 은 예외를 던지므로 반드시 여기서 걸러야 한다.
+// 숫자만으로 적은 날짜 — '261011'(YYMMDD) · '20261011'(YYYYMMDD).
+//
+// 과제 탭에 손으로 넣는 사람이 이렇게 적는다. 한때 못 읽는 값으로만 다뤄서
+// 2026-11 에 203건의 날짜가 비어 있었다 (기수 판정·정렬이 흐려진다).
+// 정확히 6자리·8자리이고 실제로 있는 날일 때만 읽는다 — 2/30 이나 달 13 같은
+// 것은 지금처럼 '못 읽음'. YY 는 20~39 만 (2020~2039년).
+// 날짜만 있으므로 KST 정오로 둔다. UTC 로 옮겨도 달력 날짜가 넘어가지 않는다.
+// ⚠️ gas/checkHomeworkIds.js 의 chkReadWhen_ 과 같은 규칙이다 — 같이 고친다.
+function readDigitsDate(v) {
+  let m = v.match(/^(\d{2})(\d{2})(\d{2})$/);
+  let y;
+  if (m) {
+    y = 2000 + Number(m[1]);
+    if (y < 2020 || y > 2039) return null;
+  } else {
+    m = v.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (!m) return null;
+    y = Number(m[1]);
+    if (y < 2000 || y > 2100) return null;
+  }
+  const mo = Number(m[2]), d = Number(m[3]);
+  const probe = new Date(Date.UTC(y, mo - 1, d));
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== mo - 1 || probe.getUTCDate() !== d) return null;
+  const pad = (n) => String(n).padStart(2, '0');
+  return new Date(`${y}-${pad(mo)}-${pad(d)}T12:00:00+09:00`).toISOString();
+}
+
 function readSubmittedAt(raw) {
   const v = String(raw ?? '').trim();
   if (!v) return { kind: 'none' };
   const tag = v.match(/^(\d+)\s*기$/);
   if (tag) return { kind: 'cohort', cohort: `${tag[1]}기` };
+  // 숫자만이면 여기서 끝낸다 — 아래 Date.parse 는 '260920' 을 연도 260920 으로 읽는다
+  if (/^\d+$/.test(v)) {
+    const iso = readDigitsDate(v);
+    return iso ? { kind: 'date', iso } : { kind: 'unparsed', raw: v };
+  }
   const t = Date.parse(v);
   if (Number.isNaN(t)) return { kind: 'unparsed', raw: v };
 
@@ -834,7 +874,7 @@ if (homeworkNoDate) {
   // 갑자기 수백 건으로 뛰면 시트에 잘못 붙여넣은 것이므로 숫자가 보여야 안다.
   console.log(`ℹ️  제출 시각이 없거나 읽을 수 없는 과제 ${homeworkNoDate}건 반영`);
   console.log('    (수기 입력이거나, 날짜 칸에 이상한 값이 들어간 것입니다.');
-  console.log("     예시에 원문이 따옴표로 붙습니다 — '260920' 처럼 적으면 못 읽습니다)");
+  console.log("     예시에 원문이 따옴표로 붙습니다. '261011' 같은 6자리는 이제 날짜로 읽습니다)");
   if (homeworkNoDateSample.size) console.log(`    예: ${[...homeworkNoDateSample].join(' / ')}`);
   console.log('    누구의 것인지는 시트 메뉴 PLC → 과제 아이디 점검 (과제ID점검 탭)');
 }
@@ -889,6 +929,7 @@ if (dryRun) {
     }
     return out;
   };
+  console.log('관리자 화면 경고 (dry-run 이라 기록 안 함):', syncWarnings.length ? syncWarnings.join(', ') : '없음');
   console.log('sessions 샘플:', sessions.slice(0, 3));
   console.log('member 샘플:', mask(members[0] || {}));
   console.log('kimbap 샘플:', kimbapRows.slice(0, 2).map(mask));
@@ -1166,6 +1207,18 @@ if (!dryRun) {
   // 여기서 실패해도 동기화 자체는 성공이다. 화면이 저절로 안 바뀔 뿐이라
   // 사람이 [화면 새로 고침] 을 누르면 된다. 멈추지 않고 알리기만 한다.
   if (error) console.log(`⚠️  synced_at 기록 실패 (동기화는 성공): ${error.message}`);
+
+  // 경고는 따로 쓴다. 열(sync_warnings)이 아직 없으면 실패하는데, 그 실패가
+  // synced_at 까지 막으면 안 된다 (화면의 '마지막 동기화' 가 멈춘다).
+  const { error: wErr } = await sb.from('cohorts')
+    .update({ sync_warnings: syncWarnings })
+    .eq('id', COHORT_ID);
+  if (wErr) {
+    console.log(`ℹ️  관리자 화면 경고를 기록하지 못했습니다 (${wErr.message}).`);
+    console.log('    supabase/add_sync_warnings.sql 을 한 번 돌리면 관리자 화면에도 뜹니다.');
+  } else if (syncWarnings.length) {
+    console.log(`⚠️  관리자 화면에 띄울 경고: ${syncWarnings.join(', ')}`);
+  }
 }
 
 console.log('\n🎉 동기화 완료');

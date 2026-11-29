@@ -179,6 +179,15 @@
 
 ### 지금 사람이 해야 하는 것
 
+- [ ] **동기화 개선 셋 (v131 · GAS v36, 2026-11-29)** — 차례는 상관없다
+  1. Supabase 에서 `supabase/add_sync_warnings.sql`
+  2. 웹앱 프로젝트에 새 `doGet.js` → 편집기에서 **`plcInstallNoonSync` ▶** (승인 창이 뜨면 허용)
+     → 배포 관리 → 기존 배포 새 버전 (응답 `version` 36). `plcAuthorize` ▶ 로 '정오 동기화: ✅' 확인
+  3. 시트 프로젝트에 `pullAttendance.js` · `checkHomeworkIds.js` 교체
+  4. 다음 날 12~13시 사이 Actions 에 `workflow_dispatch` 실행이 생겼는지
+  - 바뀐 것: 정오 동기화가 GAS 시간 트리거로(예약 백업은 14:17 KST) · 제출 시각 `261011` ·
+    `20261011` 을 날짜로 읽는다 · 시트 기수 표식이 없으면 관리자 화면에 경고 · 표식도 위 10줄까지 찾는다
+
 - [ ] **안 쓰는 민감 열 닫기 (v129, 2026-11-23)** — 순서가 바뀌면 조회 화면이 죽는다
   1. 사이트가 **v129** 인지 시크릿 창에서 확인 (관리자 배지 · 조회 화면)
   2. Supabase SQL 편집기에서 `supabase/lock_member_columns.sql` 실행

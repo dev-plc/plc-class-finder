@@ -10,6 +10,12 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v36) — 웹앱(독립) 프로젝트: 정오 동기화를 이 프로젝트의 시간 트리거로
+//   GitHub 예약(cron 03:00 UTC)이 매번 7~10시간 늦게 돌아 '정오 동기화' 가 저녁에야
+//   됐다 (2026-11 실측). ⟳ 와 같은 길(plcRequestSync_ → GitHub dispatch)을 시간
+//   트리거가 12~13시 사이에 부른다. 편집기에서 plcInstallNoonSync 를 ▶ 한 번.
+//   GitHub 예약은 백업으로 남겨 둔다. 기수 표식을 위 10줄까지 찾는다 (예전 6줄).
+//
 // 핵심 변경 (v35): DGfinder v29~v32 에서 가져온 것
 //   - doGet 이 출석부의 **동기화가 쓰는 열만** 내보낸다 (PLC_EXPORT_COLS + 날짜 열).
 //     예전에는 모든 열을 그대로 내보내서, 시트에 열을 더 만들면 그 개인정보가
@@ -464,6 +470,13 @@ function plcAuthorize() {
     }
   }
 
+  var noon = ScriptApp.getProjectTriggers().filter(function (t) {
+    return t.getHandlerFunction() === PLC_NOON_SYNC_FN;
+  }).length;
+  lines.push("정오 동기화  : " + (noon === 1 ? "✅ 트리거 있음"
+    : noon > 1 ? "⚠️ 트리거가 " + noon + "개 — plcInstallNoonSync 를 다시 실행하면 하나로 정리됩니다"
+    : "❌ 트리거 없음 — plcInstallNoonSync 를 ▶ 실행하세요"));
+
   lines.push("");
   lines.push("설정값  GH_REPO=" + repo + "  GH_WORKFLOW=" + wf);
   lines.push("전부 ✅ 면 웹 앱을 재배포하세요 (배포 관리 → 연필 → 버전: 새 버전).");
@@ -473,9 +486,55 @@ function plcAuthorize() {
   return msg;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// 정오 동기화 — 시간 트리거 (v36)
+//
+// 하루 한 번 시트 → DB 동기화를 부른다. ⟳ 버튼과 **같은 길**(plcRequestSync_)이다.
+//
+// 왜 GitHub 예약(cron)으로 두지 않는가: 무료 저장소의 예약 실행은 붐비면 밀린다.
+// 03:00 UTC(정오)로 잡아 두었는데 2026-11 에 매일 7~10시간 늦게 돌아, 과제·김밥·
+// 명단이 저녁에야 들어왔다. Apps Script 의 시간 트리거는 정한 한 시간 안에 돈다.
+// GitHub 예약은 지우지 않고 백업으로 둔다 — 둘이 겹쳐도 워크플로의
+// concurrency 가 차례로 돌린다.
+//
+// 설치: 편집기에서 plcInstallNoonSync 를 골라 ▶ 한 번. 승인 창이 뜨면 허용.
+// 끄기: plcRemoveNoonSync. 잘 도는지는 편집기 왼쪽 '실행' 기록과 GitHub Actions 에서.
+// 트리거는 저장된 코드로 돈다 — 웹앱 재배포와 상관없다.
+// ═══════════════════════════════════════════════════════════════════════════
+var PLC_NOON_SYNC_FN = "plcNoonSync";
+
+function plcNoonSync() {
+  var r = plcRequestSync_();
+  Logger.log("정오 동기화: " + (r.success ? "요청함 — " : "실패 — ") + r.message);
+  // 실패를 던져야 '실행' 기록에 실패로 남는다 (삼키면 성공으로 보인다)
+  if (!r.success) throw new Error(r.message);
+}
+
+function plcInstallNoonSync() {
+  plcRemoveNoonSync();
+  ScriptApp.newTrigger(PLC_NOON_SYNC_FN)
+    .timeBased()
+    .atHour(12)
+    .everyDays(1)
+    .inTimezone("Asia/Seoul")
+    .create();
+  var msg = "정오 동기화 트리거를 만들었습니다 — 매일 12~13시 사이에 시트 → DB 동기화를 요청합니다.";
+  Logger.log(msg);
+  return msg;
+}
+
+function plcRemoveNoonSync() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === PLC_NOON_SYNC_FN) { ScriptApp.deleteTrigger(t); n++; }
+  });
+  if (n) Logger.log("옛 정오 동기화 트리거 " + n + "개를 지웠습니다.");
+  return n;
+}
+
 function doPost(e) {
   var output = ContentService.createTextOutput().setMimeType(ContentService.MimeType.JSON);
-  var currentVersion = 35;
+  var currentVersion = 36;
   var fail = function (msg) {
     return output.setContent(JSON.stringify({ success: false, version: currentVersion, message: msg }));
   };
@@ -690,7 +749,7 @@ function plcCheckToken_(e) {
 
 function doGet(e) {
   var output = ContentService.createTextOutput().setMimeType(ContentService.MimeType.JSON);
-  var currentVersion = 35; // + 내보낼 열 고정 · 시트가 먼저 바뀐 칸 안 덮기 · 김밥 못 읽은 이유
+  var currentVersion = 36; // + 정오 동기화 트리거 · 기수 표식 위 10줄
 
   if (!plcCheckToken_(e)) {
     return output.setContent(JSON.stringify({
@@ -979,7 +1038,7 @@ function doGet(e) {
     //  밀어넣는 사고를 구조적으로 막는다)
     // ---------------------------------------------------------
     var cohortHint = "";
-    for (var cr = 0; cr < Math.min(6, data.length) && !cohortHint; cr++) {
+    for (var cr = 0; cr < Math.min(PLC_HEADER_SCAN_ROWS, data.length) && !cohortHint; cr++) {
       for (var cc = 0; cc < Math.min(12, data[cr].length); cc++) {
         var cv = String(data[cr][cc] || '').trim();
         if (/^\d+\s*기$/.test(cv)) { cohortHint = cv.replace(/\s+/g, ''); break; }

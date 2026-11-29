@@ -61,7 +61,15 @@ git grep -n "from '\./[^']*\.js'" -- '*.js'             # 아무것도 안 나�
 앱에서 체크 → GAS doPost → ① 출석부(DB) 탭에 쓴다  ← 원본
                         └→ ② set_attendance_batch  ← 사본, 즉시
 시트에 직접 입력 ┬→ pushAttendanceToDb (10분 트리거) → DB   ← 자가 치유 · 지우기
-                └→ ⟳ · 정오 크론 → sync-sheet-to-db.mjs → DB  ← 즉시성
+                └→ ⟳ · 정오 트리거 → sync-sheet-to-db.mjs → DB  ← 즉시성
+```
+
+정오 동기화는 **GAS 웹앱 프로젝트의 시간 트리거**(`plcNoonSync`, ⟳ 와 같은 길)가 부른다.
+GitHub 예약(cron)은 붐비면 몇 시간씩 밀려서(2026-11 에 매일 7~10시간) 백업으로만 둔다.
+동기화가 남긴 경고(시트 기수 표식 없음 · 김밥 탭 못 읽음)는 `cohorts.sync_warnings` 로
+관리자 화면 '마지막 동기화' 줄에 붉게 뜬다.
+
+```
 ```
 
 - **앱은 DB 를 직접 쓰지 않는다.** `updateAttendanceBatch` 는 `sbPostGas` 로만 간다

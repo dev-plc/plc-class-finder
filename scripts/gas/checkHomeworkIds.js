@@ -143,6 +143,24 @@ function chkReadWhen_(v, tz) {
   }
   var s = String(v == null ? '' : v).trim();
   if (!s || /^\d+\s*기$/.test(s)) return { kind: 'none', raw: s };
+  // 숫자만으로 적은 날짜 '261011'(YYMMDD) · '20261011' — 동기화의 readDigitsDate 와 같은 규칙
+  if (/^\d+$/.test(s)) {
+    var dm = s.match(/^(\d{2})(\d{2})(\d{2})$/), dy;
+    if (dm) { dy = 2000 + parseInt(dm[1], 10); if (dy < 2020 || dy > 2039) dm = null; }
+    else {
+      dm = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+      if (dm) { dy = parseInt(dm[1], 10); if (dy < 2000 || dy > 2100) dm = null; }
+    }
+    if (dm) {
+      var dmo = parseInt(dm[2], 10), dd = parseInt(dm[3], 10);
+      var probe = new Date(dy, dmo - 1, dd);
+      if (probe.getFullYear() === dy && probe.getMonth() === dmo - 1 && probe.getDate() === dd) {
+        var diso = dy + '-' + ('0' + dmo).slice(-2) + '-' + ('0' + dd).slice(-2);
+        return { kind: 'date', iso: diso, text: s };
+      }
+    }
+    return { kind: 'bad', raw: s };
+  }
   var m = s.match(/^(\d{4})\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})/);
   if (m) {
     var y = parseInt(m[1], 10);

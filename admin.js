@@ -19,10 +19,10 @@ import {
     ONTRACK_WITHIN,
     subscribe,
     isTutorRole,
-} from './scripts/members-data.js?v=130';
-import { matches as hangulMatches } from './scripts/hangul.js?v=130';
-import { registerServiceWorker } from './scripts/sw-update.js?v=130';
-import { sbPostGas, sbSelect } from './scripts/supabase-config.js?v=130';
+} from './scripts/members-data.js?v=131';
+import { matches as hangulMatches } from './scripts/hangul.js?v=131';
+import { registerServiceWorker } from './scripts/sw-update.js?v=131';
+import { sbPostGas, sbSelect } from './scripts/supabase-config.js?v=131';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -30,7 +30,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=130';
+} from './scripts/attendance-matrix.js?v=131';
 
 // 로그인 확인
 if (!sessionStorage.getItem('adminLoggedIn')) {
@@ -2380,8 +2380,17 @@ const SYNC_STALE_MS = 26 * 60 * 60 * 1000;
  * 기본 문구가 남는데, 그 문구는 '저절로도 들어옵니다' 라고 안심시킨다.
  * 죽어 있는 것과 멀쩡한 것이 화면에서 똑같아 보이면 볼 이유가 없는 자리가 된다.
  */
+// 동기화가 cohorts.sync_warnings 에 남기는 경고 (sync-sheet-to-db.mjs).
+// 로그 한 줄로는 아무도 못 본다 — 시트의 '3기' 표식이 사라졌는데 며칠을 몰랐다.
+const SYNC_WARNING_TEXT = {
+    'no-cohort-hint': "⚠️ 시트 출석부(DB) 위쪽(10줄 안 · A~L열)에 기수 표식('3기')이 없습니다 —"
+        + ' 엉뚱한 기수로 들어가는 것을 막는 안전장치라 다시 적어 주세요.',
+    'kimbap:no-sheet': "⚠️ '김밥' 탭을 찾지 못해 김밥 신청이 갱신되지 않습니다.",
+    'kimbap:no-header': "⚠️ '김밥' 탭 위 10줄 안에 'ID' 머리글이 없어 김밥 신청이 갱신되지 않습니다.",
+};
+
 async function showLastSynced() {
-    const { at, error } = await readSyncedAt();
+    const { at, error, warnings } = await readSyncedAt();
 
     // 꼬리말은 늘 같다 — 저절로 되는 것을 먼저 적는다.
     const tail = ' · ⟳ 를 누르면 출석까지 함께 가져옵니다.'
@@ -2398,9 +2407,11 @@ async function showLastSynced() {
     }
 
     const stale = Date.now() - Date.parse(at) > SYNC_STALE_MS;
+    const warn = warnings.map(w => SYNC_WARNING_TEXT[w] || `⚠️ ${w}`).join(' ');
     setSyncInfo(`마지막 동기화: ${agoText(at)}`
         + (stale ? ' — 하루가 넘었습니다. 일 1회 동기화를 확인해 주세요.' : '')
-        + tail, stale ? 'fail' : '');
+        + (warn ? ' ' + warn : '')
+        + tail, stale || warn ? 'fail' : '');
 }
 
 /**
@@ -2412,18 +2423,29 @@ async function showLastSynced() {
  * 2026-09-21~28 에 동기화가 8일 죽어 있었을 때, 이 자리가 그 사실을 말할 수 있는
  * 유일한 곳이었다.
  *
- * @returns {Promise<{at: string|null, error: string|null}>}
+ * 동기화 경고(sync_warnings)도 같이 읽는다. 그 열은 supabase/add_sync_warnings.sql 이
+ * 만든다 — 아직 안 돌렸으면 열이 없다는 오류가 나므로 synced_at 만 다시 읽는다.
+ * SQL 과 앱 배포 중 어느 쪽이 먼저여도 화면이 깨지지 않게.
+ *
+ * @returns {Promise<{at: string|null, error: string|null, warnings: string[]}>}
  */
 async function readSyncedAt() {
     const id = getCohortId();
-    if (!id) return { at: null, error: '기수를 아직 모릅니다' };
+    if (!id) return { at: null, error: '기수를 아직 모릅니다', warnings: [] };
+    const q = (cols) => sbSelect(`cohorts?select=${cols}&id=eq.${encodeURIComponent(id)}&limit=1`);
     try {
-        const rows = await sbSelect(
-            `cohorts?select=synced_at&id=eq.${encodeURIComponent(id)}&limit=1`);
-        return { at: rows?.[0]?.synced_at ?? null, error: null };
+        let rows;
+        try {
+            rows = await q('synced_at,sync_warnings');
+        } catch (e) {
+            if (!/sync_warnings/.test(e?.message || '')) throw e;
+            rows = await q('synced_at');
+        }
+        const w = rows?.[0]?.sync_warnings;
+        return { at: rows?.[0]?.synced_at ?? null, error: null, warnings: Array.isArray(w) ? w : [] };
     } catch (e) {
         // 폴링은 계속 돌아야 하므로 던지지 않는다. 다만 이유는 잃지 않는다.
-        return { at: null, error: e?.message || '조회 실패' };
+        return { at: null, error: e?.message || '조회 실패', warnings: [] };
     }
 }
 

@@ -27,8 +27,12 @@ on:
         required: false
         default: false
   schedule:
-    # 매일 03:00 UTC = 12:00 KST. Supabase 7일 pause 방지 겸용
-    - cron: '0 3 * * *'
+    # 백업이다. 정오 동기화는 GAS 웹앱 프로젝트의 시간 트리거(plcNoonSync)가 맡는다.
+    # GitHub 예약은 붐비면 밀린다 — 03:00 UTC(정오)로 두었더니 2026-11 에 매일
+    # 7~10시간 늦게 돌았다. 정각이 가장 많이 밀리므로 정각을 피한다.
+    # 05:17 UTC = 14:17 KST. 트리거가 실패해도 하루 한 번은 돈다 (Supabase 7일 pause 방지 겸용).
+    # 둘이 겹쳐도 아래 concurrency 가 차례로 돌린다.
+    - cron: '17 5 * * *'
 
 concurrency:
   group: sync-db

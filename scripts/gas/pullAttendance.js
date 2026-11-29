@@ -268,7 +268,7 @@ function pullAttendanceFromDb() {
 
   // ---- 기수 표식 대조 — 다른 기수 시트에 쓰지 않도록
   var hint = "";
-  for (var cr = 0; cr < Math.min(6, data.length) && !hint; cr++) {
+  for (var cr = 0; cr < Math.min(10, data.length) && !hint; cr++) {   // 기수 표식도 위 10줄
     for (var cc = 0; cc < Math.min(12, data[cr].length); cc++) {
       var cv = String(data[cr][cc] || "").trim();
       if (/^\d+\s*기$/.test(cv)) { hint = cv.replace(/\s+/g, ""); break; }
@@ -524,7 +524,7 @@ function pushAttendanceToDb() {
 
     // 기수 표식 대조 — 다른 기수 시트를 이 기수 DB 로 밀어넣지 않도록
     var hint = "";
-    for (var cr = 0; cr < Math.min(6, data.length) && !hint; cr++) {
+    for (var cr = 0; cr < Math.min(10, data.length) && !hint; cr++) {   // 기수 표식도 위 10줄
       for (var cc = 0; cc < Math.min(12, data[cr].length); cc++) {
         var cv = String(data[cr][cc] || "").trim();
         if (/^\d+\s*기$/.test(cv)) { hint = cv.replace(/\s+/g, ""); break; }
