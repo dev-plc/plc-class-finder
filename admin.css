@@ -1134,6 +1134,25 @@ body.dark-mode .att-locked.s-h    { background: #3a2c12; color: #fcd34d; }
 .pr-table .pr-c-mark { width: 34px; }
 .pr-table .pr-c-wide { width: 64px; }   /* '김밥신청' — 글자도 길고 손으로 쓸 자리도 필요하다 */
 .pr-table .pr-c-memo { width: auto; }
+/* 김밥신청 칸은 명암으로 세로 한 줄을 띄운다.
+   출석부는 흑백으로 인쇄한다. 이 칸은 월 마지막 주에만 켜지는데 다른 체크 칸과
+   모양이 같아 종이에서 묻혔고, 현장에서 그대로 지나쳤다.
+   색이 아니라 밝기 차이만 쓴다 — 채도가 있는 회색은 흑백 변환에서 예상과 다르게 나온다.
+   칸 바탕은 손글씨(O/X·숫자)가 묻히지 않을 만큼만 어둡게. 짝수 줄 줄무늬보다 우선한다.
+   인쇄에서 배경이 찍히는 것은 .pr-page 의 print-color-adjust: exact 덕이다. */
+.pr-table thead th.pr-c-kbapply {
+    background: #3a3a3a;
+    color: #fff;
+    font-weight: 800;
+}
+.pr-table tbody td.pr-c-kbapply,
+.pr-table tbody tr:nth-child(even) td.pr-c-kbapply { background: #e4e4e4; }
+.pr-table th.pr-c-kbapply,
+.pr-table td.pr-c-kbapply {
+    border-left: 1.5px solid #222;
+    border-right: 1.5px solid #222;
+}
+
 /* 쓰던 시트의 기호 표기 — 안내일 뿐이라 옅게 둔다 */
 .pr-memo-mark { color: #98a2b3; font-weight: 400; letter-spacing: 0.12em; }
 
