@@ -9,6 +9,14 @@
 // 이 파일은 배포가 필요 없다. 메뉴·편집기·트리거 실행은 늘 저장된 최신 코드가 돈다.
 // (배포는 URL 로 부르는 웹 앱에만 필요하다 — 그건 doGet.js 쪽 이야기다)
 //
+// 핵심 변경 (v37):
+//   - 연결 점검이 성공해도 'pullAttendanceFromDb 를 실행하세요' 라고 하지 않는다.
+//     최초 설치 때의 안내가 남아 있었다 — 그 함수는 시트(원본)를 DB 값으로 덮어쓴다.
+//   - pullAttendanceFromDb 는 확인 창을 띄울 수 없으면 아무것도 쓰지 않고 멈춘다.
+//     예전에는 묻지 않고 그대로 썼다 (편집기 ▶ 에서 시트 창이 없을 때 등).
+//   - 연결 점검의 버전 비교 — 세 파일 번호가 같아야 하던 것을, 아래
+//     PLC_SHEET_EXPECTED 의 기대 번호와 견준다 (한 파일만 고쳐도 경고가 안 뜨게).
+//
 // 핵심 변경 (v36):
 //   - 기수 표식('3기')을 위 10줄까지 찾는다 (예전 6줄).
 //   - 연결 점검 첫 줄에 시트 프로젝트 세 파일(pullAttendance · homeworkToAttendance ·
@@ -83,7 +91,8 @@ function pullTargets_() {
   };
 }
 
-// anon 키는 공개돼도 안전하다. 읽기만 열려 있고 쓰기는 RLS 로 막혀 있다.
+// anon 키는 공개돼 있고, 그 키로 읽히는 것은 전부 공개다 (CLAUDE.md '저장소가 public 이다').
+// 한때 'RLS 로 막혀 있다' 고 적었는데 정책이 using (true) 라 막는 것이 없었다.
 //
 // ⚠️ 이름에 PLC_ 를 붙인 이유
 //    이 파일은 다른 코드가 이미 있는 프로젝트에 얹힌다.
@@ -119,18 +128,25 @@ function pullNormalizeId_(v) {
     .replace(/[^0-9A-Za-z\uAC00-\uD7A3]/g, "");
 }
 
-var PLC_PULL_VERSION = 36;   // 머리말의 '핵심 변경' 과 같이 올린다
+var PLC_PULL_VERSION = 37;   // 머리말의 '핵심 변경' 과 같이 올린다
 
-// 시트 프로젝트 세 파일의 버전. 하나라도 다르거나 없으면 그 파일을 다시 붙여넣는다.
+// 같은 프로젝트의 다른 두 파일이 지금 몇 번이어야 하는가.
+// ⚠️ homeworkToAttendance.js 의 HTA_VERSION · checkHomeworkIds.js 의 CHK_VERSION 을
+//    올리면 여기 숫자도 같이 올린다. 그래야 연결 점검이 옛 파일을 알아본다.
+var PLC_SHEET_EXPECTED = { homeworkToAttendance: 36, checkHomeworkIds: 36 };
+
+// 시트 프로젝트 세 파일의 버전. 옛 번호이거나 없는 파일이 있으면 그 파일을 다시 붙여넣는다.
 function plcSheetVersions_() {
   // 파일을 안 붙였으면 그 이름이 정의되지 않는다 — typeof 는 그때도 오류 없이 'undefined'
   var v = function (n) { return n === null ? "없음" : "v" + n; };
-  var pull = PLC_PULL_VERSION;
   var hta = typeof HTA_VERSION !== "undefined" ? HTA_VERSION : null;
   var chk = typeof CHK_VERSION !== "undefined" ? CHK_VERSION : null;
-  var same = pull === hta && pull === chk;
-  return "코드 버전  : pullAttendance " + v(pull) + " · homeworkToAttendance " + v(hta) +
-         " · checkHomeworkIds " + v(chk) + (same ? "  ✅" : "  ⚠️ 버전이 다르거나 빠진 파일을 다시 붙여넣으세요");
+  var stale = [];
+  if (hta !== PLC_SHEET_EXPECTED.homeworkToAttendance) stale.push("homeworkToAttendance");
+  if (chk !== PLC_SHEET_EXPECTED.checkHomeworkIds) stale.push("checkHomeworkIds");
+  return "코드 버전  : pullAttendance " + v(PLC_PULL_VERSION) + " · homeworkToAttendance " + v(hta) +
+         " · checkHomeworkIds " + v(chk) +
+         (stale.length ? "  ⚠️ 다시 붙여넣을 파일: " + stale.join(", ") : "  ✅");
 }
 
 // 키가 온전한지 먼저 본다. 편집기에서 이 함수를 골라 ▶ 실행하면 된다.
@@ -151,7 +167,11 @@ function plcCheckKey() {
 
   try {
     sbGet_("cohorts?select=id&limit=1");
-    msg += "\n연결 확인 : ✅ 정상입니다. pullAttendanceFromDb 를 실행하세요.";
+    // 여기서 다음 할 일을 시키지 않는다. 한때 'pullAttendanceFromDb 를 실행하세요' 라고
+    // 적혀 있었는데, 그 함수는 시트(원본)를 DB 값으로 덮어쓴다 — 기수를 시작할 때만 쓴다.
+    msg += "\n연결 확인 : ✅ 정상입니다." +
+           "\n\n평소에는 할 일이 없습니다 — 10분 트리거가 시트 → DB 를 맞춥니다." +
+           "\n'DB에서 출석 가져오기' 는 시트를 DB 값으로 덮어쓰므로 기수를 시작할 때만 씁니다.";
   } catch (e) {
     msg += "\n연결 확인 : ❌ " + e.message +
            "\n\n길이가 208 이 아니면 키가 잘린 것입니다." +
@@ -429,7 +449,7 @@ function pullAttendanceFromDb() {
     return same;
   }
 
-  // ---- 쓰기 전에 묻는다 (메뉴에서 실행할 때만. 트리거 실행이면 그냥 진행)
+  // ---- 쓰기 전에 반드시 묻는다. 물을 수 없으면 쓰지 않는다.
   var ask =
     cohortId + " 출석을 DB 에서 가져옵니다.\n\n" +
     "인원 " + members.length + "명 · 주차 " + dateCols.length + "개\n" +
@@ -450,8 +470,13 @@ function pullAttendanceFromDb() {
       return "취소했습니다.";
     }
   } catch (e) {
-    // UI 를 띄울 수 없는 실행(트리거·독립 스크립트)은 묻지 않고 진행한다.
-    plcLog_("확인 창을 띄울 수 없어 그대로 진행합니다: " + e.message);
+    // 확인 창을 못 띄우는 실행(편집기 ▶ 에서 시트 창이 없을 때 · 트리거)이면 멈춘다.
+    // 한때 묻지 않고 그대로 썼다. 이 함수는 원본(시트)을 덮어쓰고, 트리거로 돌릴 일이
+    // 없다 (트리거는 pushAttendanceToDb 뿐). 사람이 숫자를 보고 OK 를 눌러야만 쓴다.
+    var stop = "확인 창을 띄울 수 없어 멈춥니다. 아무것도 쓰지 않았습니다 — " +
+               "시트를 열고 메뉴 PLC → 'DB에서 출석 가져오기' 로 실행하세요. (" + e.message + ")";
+    plcLog_(stop);
+    return stop;
   }
   plcLog_("시트에 씁니다…");
 

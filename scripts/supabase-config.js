@@ -1,6 +1,8 @@
 // Supabase 접속 설정.
 //
-// anon 키는 공개돼도 안전하다 — RLS 정책이 실제 접근을 제어한다.
+// anon 키는 공개돼 있고, 그 키로 읽히는 것은 전부 공개다. 한때 'RLS 가 막는다' 고 적었는데
+// 정책이 using (true) 라 막는 것이 없었다 — 막는 것은 열 단위 grant 다
+// (supabase/lock_member_columns.sql · CLAUDE.md '저장소가 public 이다').
 // 이 파일은 읽기 전용 창구다. 쓰기는 sbPostGas(GAS) 로만 나간다.
 
 export const SUPABASE_URL = 'https://wvpqdicsqjozhxtxsnin.supabase.co';
