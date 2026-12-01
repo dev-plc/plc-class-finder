@@ -9,6 +9,21 @@
 // 이 파일은 배포가 필요 없다. 메뉴·편집기·트리거 실행은 늘 저장된 최신 코드가 돈다.
 // (배포는 URL 로 부르는 웹 앱에만 필요하다 — 그건 doGet.js 쪽 이야기다)
 //
+// ── 판(edition) ──────────────────────────────────────────────────────────
+// 시트 프로젝트의 세 파일(pullAttendance · homeworkToAttendance · checkHomeworkIds)은
+// 날짜로 판을 매긴다. 붙여넣은 뒤 시트 메뉴 PLC → 연결 점검 의 '코드 판' 줄에
+// 세 파일 모두 같은 날짜가 나오면 최신이다. (웹앱 doGet.js 는 v 번호를 따로 쓴다)
+// 고칠 때마다 아래 PLC_SHEET_ED_PULL 과 이 기록을 같이 고친다 — 한때 기록이
+// v27 에서 멈춰, 새 코드와 옛 코드의 머리말이 똑같아 무엇이 최신인지 알 수 없었다.
+//
+// 판 2026-11-29
+//   - 머리글('id' 줄)과 기수 표식('3기')을 위 10줄까지 찾는다 (예전 5~6줄 —
+//     줄을 끼워 넣으면 밀려서 못 찾았다)
+//   - 메뉴에 '과제 아이디 점검' (checkHomeworkIds.js)
+//   - 아이디 정형화 폴백에 자모 합치기(NFC) — doGet.js 의 plcNormalizeId_ 와 같은 규칙
+//   - 연결 점검이 세 파일의 판을 보여 준다
+//   - (그전) 아이디를 한 규칙으로 다듬는다 · '과제' 값을 DB 로 올린다 (PLC_PUSH_ALLOWED)
+//
 // 핵심 변경 (v27):
 //   - pushAttendanceToDb — 시트 → DB 로 다른 칸만 밀어넣는다. 자가 치유 장치다.
 //     plcInstallPushTrigger 로 10분마다 자동 실행. doPost 의 DB 반영이 실패했거나
@@ -101,6 +116,19 @@ function pullNormalizeId_(v) {
     .replace(/[^0-9A-Za-z\uAC00-\uD7A3]/g, "");
 }
 
+var PLC_SHEET_ED_PULL = "2026-11-29";
+
+// 세 파일의 판. 하나라도 다르거나 없으면 그 파일을 다시 붙여넣는다.
+function plcSheetEditions_() {
+  // 파일을 안 붙였으면 그 이름이 정의되지 않는다 — typeof 는 그때도 오류 없이 'undefined'
+  var pull = PLC_SHEET_ED_PULL;
+  var hta = typeof PLC_SHEET_ED_HTA !== "undefined" ? PLC_SHEET_ED_HTA : "없음";
+  var chk = typeof PLC_SHEET_ED_CHK !== "undefined" ? PLC_SHEET_ED_CHK : "없음";
+  var same = pull === hta && pull === chk;
+  return "코드 판    : pullAttendance " + pull + " · homeworkToAttendance " + hta +
+         " · checkHomeworkIds " + chk + (same ? "  ✅" : "  ⚠️ 날짜가 다른 파일을 다시 붙여넣으세요");
+}
+
 // 키가 온전한지 먼저 본다. 편집기에서 이 함수를 골라 ▶ 실행하면 된다.
 //
 // 붙여넣다가 키가 잘리는 일이 잦다 (JWT 는 208 자라 화면에서 줄이 접힌다).
@@ -110,6 +138,7 @@ function plcCheckKey() {
   var k = PLC_SUPABASE_ANON_KEY;
   var parts = k.split(".");
   var msg =
+    plcSheetEditions_() + "\n" +
     "URL       : " + PLC_SUPABASE_URL + "\n" +
     "키 길이   : " + k.length + "  (정상은 208)\n" +
     "키 조각   : " + parts.length + " 개  (JWT 는 3 개여야 한다)\n" +
@@ -122,7 +151,7 @@ function plcCheckKey() {
   } catch (e) {
     msg += "\n연결 확인 : ❌ " + e.message +
            "\n\n길이가 208 이 아니면 키가 잘린 것입니다." +
-           "\n저장소의 scripts/gas/pullAttendance.js 에서 45 번째 줄을 다시 복사하세요." +
+           "\n저장소의 scripts/gas/pullAttendance.js 에서 PLC_SUPABASE_ANON_KEY 줄을 다시 복사하세요." +
            "\n길이가 208 인데도 실패하면 Supabase 에서 키가 교체된 것입니다.";
   }
 

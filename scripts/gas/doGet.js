@@ -1,4 +1,8 @@
 // Google Apps Script — doGet + doPost 확장 버전
+//
+// ★ 웹앱(독립) 프로젝트 · 지금 v36 (PLC_GAS_VERSION). 붙여넣은 뒤 편집기에서
+//   plcAuthorize ▶ — 첫 줄 '코드 버전' 이 v36 이면 저장된 코드가 최신이다.
+//   배포까지 됐는지는 동기화 로그의 'GAS v36' 으로 본다 (배포된 웹앱이 답한 번호).
 // 기존 doGet · doPost 함수 전체를 이 코드로 교체.
 //
 // ⚠️ 이 파일을 고치면 웹 앱을 재배포해야 반영된다.
@@ -145,6 +149,10 @@
 // 기수가 바뀌어 새 시트를 쓰게 되면 이 한 줄만 바꾸고 재배포하면 된다.
 // (지난 기수 시트는 건드리지 않고 그대로 얼려 둔다)
 // ---------------------------------------------------------------------------
+// 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
+// 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
+var PLC_GAS_VERSION = 36;   // + 정오 동기화 트리거 · 기수 표식 위 10줄
+
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
 // 탭 이름
@@ -419,6 +427,7 @@ function plcAuthorize() {
   var wf = props.getProperty("GH_WORKFLOW") || PLC_GH_WORKFLOW_DEFAULT;
   var token = props.getProperty("GH_TOKEN");
   var lines = [];
+  lines.push("코드 버전    : v" + PLC_GAS_VERSION + "  (웹앱 · 독립 프로젝트. 배포까지 됐는지는 동기화 로그의 'GAS v' 번호)");
 
   // ── 시트
   try {
@@ -534,7 +543,7 @@ function plcRemoveNoonSync() {
 
 function doPost(e) {
   var output = ContentService.createTextOutput().setMimeType(ContentService.MimeType.JSON);
-  var currentVersion = 36;
+  var currentVersion = PLC_GAS_VERSION;
   var fail = function (msg) {
     return output.setContent(JSON.stringify({ success: false, version: currentVersion, message: msg }));
   };
@@ -749,7 +758,7 @@ function plcCheckToken_(e) {
 
 function doGet(e) {
   var output = ContentService.createTextOutput().setMimeType(ContentService.MimeType.JSON);
-  var currentVersion = 36; // + 정오 동기화 트리거 · 기수 표식 위 10줄
+  var currentVersion = PLC_GAS_VERSION;
 
   if (!plcCheckToken_(e)) {
     return output.setContent(JSON.stringify({
