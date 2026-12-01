@@ -184,7 +184,7 @@
   2. 웹앱 프로젝트에 새 `doGet.js` → 편집기에서 **`plcInstallNoonSync` ▶** (승인 창이 뜨면 허용)
      → 배포 관리 → 기존 배포 새 버전 (응답 `version` 36). `plcAuthorize` ▶ 로 '정오 동기화: ✅' 확인
   3. 시트 프로젝트에 `pullAttendance.js` · `homeworkToAttendance.js` · `checkHomeworkIds.js` 교체
-     → 시트 메뉴 PLC → 연결 점검 첫 줄 '코드 판' 이 세 파일 모두 `2026-11-29` ✅ 면 최신
+     → 시트 메뉴 PLC → 연결 점검 첫 줄 '코드 버전' 이 세 파일 모두 `v36` ✅ 면 최신
   4. 다음 날 12~13시 사이 Actions 에 `workflow_dispatch` 실행이 생겼는지
   - 2026-12-01: `add_sync_warnings.sql` 실행 확인 (3기 경고 없음). 웹앱에 새 doGet.js 저장까지 됨 —
     `plcInstallNoonSync` ▶ 와 배포가 남았다
