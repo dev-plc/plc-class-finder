@@ -1147,10 +1147,14 @@ body.dark-mode .att-locked.s-h    { background: #3a2c12; color: #fcd34d; }
 }
 .pr-table tbody td.pr-c-kbapply,
 .pr-table tbody tr:nth-child(even) td.pr-c-kbapply { background: #e4e4e4; }
+/* 좌우 진한 선은 2px 여야 양쪽이 다 보인다.
+   표가 border-collapse 라 맞닿은 선은 하나만 그려지는데, 굵기가 같으면 왼쪽 칸의 선이
+   이긴다. 1.5px 로 두었더니 1px 로 반올림돼 왼쪽 이웃(김밥 칸)의 옅은 1px 선에 졌고,
+   오른쪽 선만 남았다 (v130). 이웃보다 확실히 굵어야 위치와 상관없이 이긴다. */
 .pr-table th.pr-c-kbapply,
 .pr-table td.pr-c-kbapply {
-    border-left: 1.5px solid #222;
-    border-right: 1.5px solid #222;
+    border-left: 2px solid #222;
+    border-right: 2px solid #222;
 }
 
 /* 쓰던 시트의 기호 표기 — 안내일 뿐이라 옅게 둔다 */
