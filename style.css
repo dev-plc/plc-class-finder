@@ -1597,7 +1597,9 @@ body.dark-mode .matrix-table thead th { background: #111827; }
 /* ============================================================
    본인 안내 카드 — 수료 진행률 + 제출 필요 과제
    ============================================================ */
+/* keep-all: 한글이 낱자로 끊기지 않게 ('인정돼/요' 처럼 끊겼다) */
 .my-status {
+    word-break: keep-all;
     margin: 4px 0 18px;
     padding: 14px 16px;
     background: linear-gradient(135deg, rgba(37, 99, 235, 0.07), rgba(37, 99, 235, 0.02));
@@ -1694,11 +1696,59 @@ body.dark-mode .matrix-table thead th { background: #111827; }
     white-space: nowrap;
 }
 .ms-hw-btn:hover { opacity: 0.9; }
-.ms-hw-list {
-    margin-top: 6px;
+/* 제출할 과제·소감문 — 회차마다 한 줄 (회차 · 그 주 출결 · 무엇이 모자란지).
+   줄마다 grid 를 따로 두면 칸 너비가 줄마다 달라 배지가 들쭉날쭉하다. 목록 하나를 grid 로 두고
+   줄(.hw-todo-row)과 접힌 묶음(.expandable-rest)은 display:contents 로 풀어 칸을 같이 쓴다.
+   아랫줄('과제는 냈어요 → …')은 배지 밑부터 끝까지. 두 덩어리를 inline-block 으로 두면
+   폰 폭에서 '→' 뒤에서 먼저 끊기고, 한 덩어리가 그래도 길면(글씨 크게) 그 안에서 낱말 단위로 접힌다.
+   nowrap 으로 묶었더니 360px 에서 카드 밖으로 잘렸다. */
+.hw-todo-list {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
+    margin-top: 2px;
     font-size: calc(13px * var(--font-scale));
     color: var(--text-dark, #2C3E50);
 }
+.hw-todo-row { display: contents; }
+.hw-todo-when,
+.hw-todo-badge,
+.hw-todo-need { margin-top: 6px; }
+.hw-todo-when { white-space: nowrap; }
+.hw-todo-when small {
+    margin-left: 2px;
+    font-size: calc(11px * var(--font-scale));
+    color: var(--text-light, #6B7280);
+}
+/* 아래 출결 격자와 같은 색 (.attendance-cell.absent / .makeup) */
+.hw-todo-badge {
+    justify-self: start;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: calc(11px * var(--font-scale));
+    font-weight: 700;
+    white-space: nowrap;
+}
+.hw-todo-badge.absent { background: #fee2e2; color: #dc2626; }
+.hw-todo-badge.makeup { background: #fef3c7; color: #b45309; }
+.hw-todo-need { font-weight: 700; color: #d97706; }
+.hw-todo-sub {
+    grid-column: 2 / -1;
+    font-size: calc(12px * var(--font-scale));
+    color: var(--text-light, #6B7280);
+    line-height: 1.4;
+}
+.hw-todo-sent,
+.hw-todo-redo { display: inline-block; }
+.hw-todo-list .expand-toggle { grid-column: 1 / -1; margin-top: 6px; }
+.hw-nobr { white-space: nowrap; }
+/* 글씨 크게: 회차 칸이 넓어져 셋째 칸이 낱말 하나 폭으로 줄었다 (360px).
+   필요한 것과 아랫줄을 회차·배지 밑에 한 줄씩 통째로 둔다. */
+body.font-scale-large .hw-todo-need,
+body.font-scale-large .hw-todo-sub { grid-column: 1 / -1; }
+body.font-scale-large .hw-todo-need { margin-top: 0; }
 .ms-hw-hint {
     margin-top: 4px;
     font-size: calc(11px * var(--font-scale));

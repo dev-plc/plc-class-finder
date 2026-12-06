@@ -27,8 +27,8 @@ import {
     subscribe,
     isTutorRole,
     MODULE_VERSION,
-} from './scripts/members-data.js?v=135';
-import { registerServiceWorker } from './scripts/sw-update.js?v=135';
+} from './scripts/members-data.js?v=136';
+import { registerServiceWorker } from './scripts/sw-update.js?v=136';
 // 조별 전체 출석표. 관리자 화면과 같은 코드를 쓴다 —
 // 한때 admin.js 가 세션명 정규화를 자기 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -37,7 +37,7 @@ import {
     classifyStatus,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=135';
+} from './scripts/attendance-matrix.js?v=136';
 
 // 어느 버전이 돌고 있는지 한눈에. 캐시가 옛 파일을 내주면 여기서 바로 드러난다.
 // 손으로 적지 않는다 — v62 에 멈춰 있는 걸 v72 에서야 발견했다.
@@ -381,6 +381,59 @@ function displayResult(member) {
 // 과제를 내려던 사람이 문의 폼으로 갔다.
 const HOMEWORK_FORM_URL = 'https://forms.gle/2FpEX6gYhF9Xcd5w8';
 
+// 과제 유형이 보충 인정 대상인가. views.sql 의 is_makeup_type() · 시트 htaIsMakeup_ 과 같은 규칙.
+// 여기서는 판정하지 않는다 — 낼 주차는 DB(v_homework_required)가 정한다. 이 함수는
+// 그 주에 **무엇을 냈길래 아직 남았는지** 를 말해 주는 데만 쓴다.
+const isMakeupType = (t) => String(t || '').includes('과제+소감문');
+
+const HW_TERM = '<span class="hw-nobr">과제+소감문</span>';
+
+// 시트(구글 폼)에서 온 글자를 화면에 그대로 넣을 때.
+function escHtml(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// '제출할 과제·소감문' 상자의 한 줄 — 회차 · 그 주 출결 · 무엇이 모자란지.
+//
+// 한때 '교리3 · 교리5 … 외 N건' 한 줄이었다. 과제 탭 유형은 거의 '과제' 인데 결석한 주는
+// '과제+소감문' 만 인정되므로, '과제' 를 낸 사람은 "냈는데 왜 남아 있지?" 가 됐다.
+// 문구는 DG 검색기에서 정한 것 그대로다 (인수인계 A3).
+// 따로 낸 소감문은 인정하지 않는다 — 시트 GAS 와 같은 규칙이다.
+function homeworkTodoRow(h, member, homeworkList, sessions) {
+    const mmdd = String(sessions.find(s => s.session_date === h.sessionDate)?.label || '').trim();
+    // 이 목록은 결석 주만 담으므로 배지는 늘 결석 쪽이다. 아래 격자와 같은 글자를 쓴다.
+    const st = classifyStatus(mmdd ? member[mmdd] : '');
+    const badge = st.cls === 'makeup'
+        ? `<span class="hw-todo-badge makeup" title="${escHtml(st.title)}">과제</span>`
+        : `<span class="hw-todo-badge absent" title="결석">결석</span>`;
+
+    const sent = homeworkForSession(homeworkList, h.sessionLabel).filter(x => !isMakeupType(x.type));
+    const types = [...new Set(sent.map(x => String(x.type || '').trim()))];
+    // '과제+소감문' 은 한 덩어리로 (+ 앞에서 끊겨 '과제 / +소감문' 이 됐다).
+    // '→' 는 앞말에 붙인다 (혼자 다음 줄로 떨어졌다).
+    const redo = `<span class="hw-todo-redo">'${HW_TERM}'으로 다시 제출</span>`;
+    let need, sub = '';
+    if (!sent.length) {
+        need = `${HW_TERM} 필요`;
+    } else if (types.length === 1 && types[0] === '과제') {
+        need = '소감문 필요';
+        sub = `<span class="hw-todo-sent">과제는 냈어요&nbsp;→</span> ${redo}`;
+    } else {
+        need = `'${HW_TERM}' 필요`;
+        const what = types.map(t => t || '유형 없음').map(escHtml).join(', ');
+        sub = `<span class="hw-todo-sent">낸 것: ${what}&nbsp;→</span> ${redo}`;
+    }
+
+    return `
+        <div class="hw-todo-row">
+            <span class="hw-todo-when"><b>${escHtml(h.sessionLabel)}</b>${mmdd ? ` <small>${escHtml(mmdd)}</small>` : ''}</span>
+            ${badge}
+            <span class="hw-todo-need">${need}</span>
+            ${sub ? `<span class="hw-todo-sub">${sub}</span>` : ''}
+        </div>`;
+}
+
 function renderMyStatus(member) {
     const el = document.getElementById('myStatusCard');
     if (!el) return;
@@ -423,21 +476,20 @@ function renderMyStatus(member) {
         </div>`;
     }
 
-    // 제출이 필요한 과제 — 결석한 주차 중 아직 안 낸 것만
+    // 제출이 필요한 과제 — 결석한 주차 중 아직 안 낸 것만. 회차마다 한 줄.
     let homeworkBlock = '';
     if (pending.length > 0) {
-        const shown = pending.slice(0, 4).map(h => h.sessionLabel).join(' · ');
-        const more = pending.length > 4 ? ` 외 ${pending.length - 4}건` : '';
+        // 한도를 넘었거나 수료했으면 '인정돼요' 가 거짓이 된다 — 그때는 위 경고 줄이 말한다.
         const canStillCount = p.makeupLeft > 0 && !done;
         homeworkBlock = `
             <div class="ms-homework">
                 <div class="ms-hw-head">
-                    <span class="ms-hw-title">📝 제출하지 않은 과제와 소감문 ${pending.length}건</span>
+                    <span class="ms-hw-title">📝 제출할 과제·소감문 ${pending.length}건</span>
                     <a class="ms-hw-btn" href="${HOMEWORK_FORM_URL}" target="_blank" rel="noopener">제출하기 →</a>
                 </div>
-                <div class="ms-hw-list">${shown}${more}</div>
+                <div class="hw-todo-list"></div>
                 ${canStillCount
-                    ? `<div class="ms-hw-hint">지금 제출하면 최대 ${MAKEUP_LIMIT}회까지 출석으로 인정돼요 (인정 ${p.makeupUsed}회 / 남은 횟수 : ${p.makeupLeft}회)</div>`
+                    ? `<div class="ms-hw-hint">결석은 '${HW_TERM}'으로 내야 출석으로 인정돼요. 최대 ${MAKEUP_LIMIT}회까지 (인정 ${p.makeupUsed}회 / 남은 횟수 ${p.makeupLeft}회)</div>`
                     : ''}
             </div>`;
     }
@@ -454,6 +506,14 @@ function renderMyStatus(member) {
         ${makeupNote}
         ${homeworkBlock}
     `;
+    if (pending.length > 0) {
+        const memberId = member.id || (String(member.name || '') + String(member.phone || ''));
+        const homeworkList = getHomeworkList(memberId);
+        const sessions = getSessions();
+        // 최근 4회만 펴 두고 나머지는 접는다 (최근 것이 먼저 눈에 들어와야 한다).
+        makeExpandable(el.querySelector('.hw-todo-list'), pending,
+            h => homeworkTodoRow(h, member, homeworkList, sessions), 4, '건');
+    }
     el.style.display = 'block';
 }
 
@@ -1338,7 +1398,7 @@ function initEventListeners() {
                 // ?x=1 처럼 고정값을 쓰면 안 된다 — 그 주소도 곧 캐시된다.
                 // 배포마다 숫자가 바뀌어야 매번 새 주소가 된다.
                 // (아래 ?v= 는 버전 올릴 때 나머지와 함께 자동으로 바뀐다)
-                window.location.href = 'admin.html?v=135';
+                window.location.href = 'admin.html?v=136';
             } else if (errorElement) {
                 errorElement.style.display = 'block';
                 errorElement.textContent = "아이디 또는 비밀번호가 틀렸습니다.";
