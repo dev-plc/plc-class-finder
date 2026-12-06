@@ -10,6 +10,15 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v38): 기수 표식을 없앤다 · 정오 트리거를 스스로 깐다
+//   - 출석부 위쪽의 '3기' 표식을 더 읽지 않는다 (cohortHint 응답도 뺐다). 사람이 적는
+//     칸이라 집계 숫자에 덮여 2주 동안 조용히 꺼져 있었다 (2026-11). 그 자리는
+//     동기화(sync-sheet-to-db.mjs)와 시트 프로젝트(pullAttendance.js)의 '기수 검사' 가
+//     시트 날짜 · 주차 이름 · 명단을 그 기수의 DB 와 맞대 보는 것으로 대신한다.
+//   - doGet 이 불릴 때마다 정오 동기화 트리거가 있는지 보고 없으면 깐다
+//     (plcEnsureNoonSync_). plcInstallNoonSync 를 사람이 돌려야 하던 그 한 번이 빠져
+//     정오 동기화가 한 번도 안 돌았다 (2026-12). 응답에 noonTrigger 를 싣는다.
+//
 // 핵심 변경 (v36): 정오 동기화를 시간 트리거로
 //   - 정오 동기화를 이 프로젝트의 시간 트리거(plcNoonSync)가 부른다. GitHub 예약
 //     (cron 03:00 UTC)이 매번 7~10시간 늦게 돌아 저녁에야 됐다 (2026-11 실측).
@@ -150,7 +159,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 36;   // + 정오 동기화 트리거 · 기수 표식 위 10줄
+var PLC_GAS_VERSION = 38;   // + 기수 표식 없앰 · 정오 트리거를 스스로 깐다
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -529,6 +538,24 @@ function plcInstallNoonSync() {
   var msg = "정오 동기화 트리거를 만들었습니다 — 매일 12~13시 사이에 시트 → DB 동기화를 요청합니다.";
   Logger.log(msg);
   return msg;
+}
+
+// 정오 트리거가 하나 있게 한다 — 없으면 만들고, 여럿이면 하나로 (v38).
+// doGet 끝에서 부른다. doGet 은 동기화가 돌 때마다(⟳ · GitHub 백업 예약) 불리므로
+// 사람이 plcInstallNoonSync 를 잊어도 동기화 한 번이면 깔린다.
+// 웹앱은 배포한 사람 권한으로 돈다 (appsscript.json executeAs: USER_DEPLOYING) —
+// 트리거도 그 사람 것으로 생긴다. 실패해도 doGet 응답은 그대로 나간다.
+function plcEnsureNoonSync_() {
+  try {
+    var n = ScriptApp.getProjectTriggers().filter(function (t) {
+      return t.getHandlerFunction() === PLC_NOON_SYNC_FN;
+    }).length;
+    if (n === 1) return "ok";
+    plcInstallNoonSync();
+    return "installed";
+  } catch (e) {
+    return "error: " + (e && e.message ? e.message : e);
+  }
 }
 
 function plcRemoveNoonSync() {
@@ -1040,20 +1067,6 @@ function doGet(e) {
     var idIdx = headers.indexOf("id");
 
     // ---------------------------------------------------------
-    // 기수 표식 — 출석부 상단 아무 칸에 '3기' 처럼 적어 두면 그 값을 넘긴다.
-    // 동기화 쪽에서 대상 기수와 다르면 멈춘다.
-    // (시트는 3기로 갈아엎었는데 동기화가 2기로 돌아 명단을 엉뚱한 기수에
-    //  밀어넣는 사고를 구조적으로 막는다)
-    // ---------------------------------------------------------
-    var cohortHint = "";
-    for (var cr = 0; cr < Math.min(PLC_HEADER_SCAN_ROWS, data.length) && !cohortHint; cr++) {
-      for (var cc = 0; cc < Math.min(12, data[cr].length); cc++) {
-        var cv = String(data[cr][cc] || '').trim();
-        if (/^\d+\s*기$/.test(cv)) { cohortHint = cv.replace(/\s+/g, ''); break; }
-      }
-    }
-
-    // ---------------------------------------------------------
     // 강의명 행 — 날짜 헤더 바로 위에 '교리1, 교리2, 교제, …' 를 적어 두면
     // 그 값을 그대로 쓴다.
     //
@@ -1127,7 +1140,7 @@ function doGet(e) {
       homework: homeworkMap,    // 신규
       sessionLabels: sessionLabels, // { "03/15": "교리1", ... } 출석부의 강의명 행
       kimbapReason: kimbapReason,   // 김밥을 못 읽었으면 왜인지 (v35)
-      cohortHint: cohortHint        // '3기' — 시트가 어느 기수인지
+      noonTrigger: plcEnsureNoonSync_()   // 'ok' | 'installed' | 'error: …' (v38)
     }));
   } catch (e) {
     return output.setContent(JSON.stringify({

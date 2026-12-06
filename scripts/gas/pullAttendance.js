@@ -9,6 +9,12 @@
 // 이 파일은 배포가 필요 없다. 메뉴·편집기·트리거 실행은 늘 저장된 최신 코드가 돈다.
 // (배포는 URL 로 부르는 웹 앱에만 필요하다 — 그건 doGet.js 쪽 이야기다)
 //
+// 핵심 변경 (v38):
+//   - 기수 표식('3기')을 더 보지 않는다. 사람이 적는 칸이라 집계 숫자에 덮여 2주 동안
+//     조용히 꺼져 있었다. 대신 시트의 날짜가 활성 기수의 DB 일정과 절반 이상 겹치는지
+//     본다 (plcSheetMatchesCohort_) — 다른 기수 시트라면 쓰기 전에 멈춘다.
+//     pushAttendanceToDb(10분) · pullAttendanceFromDb 둘 다.
+//
 // 핵심 변경 (v37):
 //   - 연결 점검이 성공해도 'pullAttendanceFromDb 를 실행하세요' 라고 하지 않는다.
 //     최초 설치 때의 안내가 남아 있었다 — 그 함수는 시트(원본)를 DB 값으로 덮어쓴다.
@@ -128,7 +134,7 @@ function pullNormalizeId_(v) {
     .replace(/[^0-9A-Za-z\uAC00-\uD7A3]/g, "");
 }
 
-var PLC_PULL_VERSION = 37;   // 머리말의 '핵심 변경' 과 같이 올린다
+var PLC_PULL_VERSION = 38;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 // 같은 프로젝트의 다른 두 파일이 지금 몇 번이어야 하는가.
 // ⚠️ homeworkToAttendance.js 의 HTA_VERSION · checkHomeworkIds.js 의 CHK_VERSION 을
@@ -147,6 +153,28 @@ function plcSheetVersions_() {
   return "코드 버전  : pullAttendance " + v(PLC_PULL_VERSION) + " · homeworkToAttendance " + v(hta) +
          " · checkHomeworkIds " + v(chk) +
          (stale.length ? "  ⚠️ 다시 붙여넣을 파일: " + stale.join(", ") : "  ✅");
+}
+
+// 이 시트가 활성 기수의 시트인가 — 시트 날짜(MM/DD)의 절반 이상이 그 기수의 DB 일정에
+// 있어야 한다. 아니면 쓰기 전에 멈춘다.
+// 동기화(sync-sheet-to-db.mjs)의 '기수 검사' (가) 와 같은 기준이다.
+// DB 에 일정이 아직 없으면(기수를 처음 만드는 중) 볼 것이 없어 지나간다.
+// 한때 시트 위쪽의 '3기' 표식으로 대조했는데, 그 칸이 덮이면 검사가 조용히 꺼졌다.
+function plcSheetMatchesCohort_(dateCols, sessions, cohortId) {
+  if (!sessions.length || !dateCols.length) return;
+  var known = {};
+  for (var i = 0; i < sessions.length; i++) {
+    var m = String(sessions[i].session_date || "").match(/^\d{4}-(\d{2})-(\d{2})/);
+    if (m) known[m[1] + "/" + m[2]] = true;
+  }
+  var hit = 0;
+  for (var j = 0; j < dateCols.length; j++) if (known[dateCols[j].key]) hit++;
+  if (hit < dateCols.length / 2) {
+    throw new Error(
+      "시트 날짜 " + dateCols.length + "개 중 " + hit + "개만 활성 기수(" + cohortId + ") 일정에 있습니다.\n" +
+      "다른 기수의 시트이거나 시트를 고치는 중인 것 같습니다 — 아무것도 쓰지 않고 멈춥니다.\n" +
+      "기수를 바꾸는 중이라면 COHORT_SWITCH.md 의 차례대로 진행하세요.");
+  }
 }
 
 // 키가 온전한지 먼저 본다. 편집기에서 이 함수를 골라 ▶ 실행하면 된다.
@@ -319,20 +347,6 @@ function pullAttendanceFromDb() {
   }
   if (headerRowIdx === -1) throw new Error("'ID' 열을 찾을 수 없습니다.");
 
-  // ---- 기수 표식 대조 — 다른 기수 시트에 쓰지 않도록
-  var hint = "";
-  for (var cr = 0; cr < Math.min(10, data.length) && !hint; cr++) {   // 기수 표식도 위 10줄
-    for (var cc = 0; cc < Math.min(12, data[cr].length); cc++) {
-      var cv = String(data[cr][cc] || "").trim();
-      if (/^\d+\s*기$/.test(cv)) { hint = cv.replace(/\s+/g, ""); break; }
-    }
-  }
-  if (hint && hint !== cohortId) {
-    throw new Error(
-      "시트는 " + hint + " 인데 활성 기수는 " + cohortId + " 입니다.\n" +
-      "다른 기수 출석을 이 시트에 쓰지 않도록 중단합니다."
-    );
-  }
 
   // ---- 날짜 컬럼 (0-based index → MM/DD)
   var headerRaw = data[headerRowIdx];
@@ -365,6 +379,8 @@ function pullAttendanceFromDb() {
   var attendance = sbGetAll_(
     "attendance?select=member_id,session_date,status,members!inner(cohort_id)" +
     "&members.cohort_id=eq." + enc + "&order=member_id,session_date");
+  // 다른 기수의 시트면 여기서 멈춘다 (아무것도 쓰기 전)
+  plcSheetMatchesCohort_(dateCols, sessions, cohortId);
 
   var uuidToOffset = {};
   var knownOffset = {};      // DB 에 있는 인원이 앉은 행 (시트에만 있는 행은 안 건드리려고)
@@ -580,19 +596,6 @@ function pushAttendanceToDb() {
     }
     if (headerRowIdx === -1) throw new Error("'ID' 열을 찾을 수 없습니다.");
 
-    // 기수 표식 대조 — 다른 기수 시트를 이 기수 DB 로 밀어넣지 않도록
-    var hint = "";
-    for (var cr = 0; cr < Math.min(10, data.length) && !hint; cr++) {   // 기수 표식도 위 10줄
-      for (var cc = 0; cc < Math.min(12, data[cr].length); cc++) {
-        var cv = String(data[cr][cc] || "").trim();
-        if (/^\d+\s*기$/.test(cv)) { hint = cv.replace(/\s+/g, ""); break; }
-      }
-    }
-    if (hint && hint !== cohortId) {
-      throw new Error("시트는 " + hint + " 인데 활성 기수는 " + cohortId +
-                      " 입니다. 다른 기수 출결을 밀어넣지 않도록 중단합니다.");
-    }
-
     var headerRaw = data[headerRowIdx];
     var idCol = -1;
     var dateCols = [];
@@ -610,6 +613,9 @@ function pushAttendanceToDb() {
     var attendance = sbGetAll_(
       "attendance?select=member_id,session_date,status,members!inner(cohort_id)" +
       "&members.cohort_id=eq." + enc + "&order=member_id,session_date");
+
+    // 다른 기수의 시트면 여기서 멈춘다 (아무것도 올리기 전)
+    plcSheetMatchesCohort_(dateCols, sessions, cohortId);
 
     var idToUuid = {};
     for (var mi = 0; mi < members.length; mi++) {

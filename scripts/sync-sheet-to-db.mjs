@@ -41,6 +41,9 @@ const ACTIVATE = args.includes('--activate');
 //
 // 기수를 처음 만들 때(시트에 과거 출석이 들어 있을 때)만 켠다.
 const IMPORT_ATTENDANCE = args.includes('--import-attendance');
+// --skip-cohort-check: 아래 '기수 검사' 를 건너뛴다. 시트를 크게 손본 날(일정을 통째로
+// 바꿨거나 명단을 대거 정리했을 때)처럼, 어긋나는 게 맞다는 걸 사람이 알 때만 쓴다.
+const SKIP_COHORT_CHECK = args.includes('--skip-cohort-check');
 // 기수 시작 연도. 명시하지 않으면 DB의 cohorts.started_at 에서 읽고,
 // 그것도 없으면 현재 연도를 쓴다.
 // (하드코딩하면 기수가 바뀔 때 세션이 두 연도로 갈라져 집계가 깨진다)
@@ -269,13 +272,22 @@ const homeworkIn = gas.homework || {};
 
 console.log(`   GAS v${gas.version} · ${rows.length}명 · kimbap ${Object.keys(kimbapIn).length} · homework ${Object.keys(homeworkIn).length}\n`);
 
-// 관리자 화면에도 띄울 경고 (cohorts.sync_warnings). 로그 한 줄로는 아무도 못 본다 —
-// 시트의 '3기' 표식이 사라졌는데 로그 경고뿐이라 며칠을 몰랐다 (2026-11).
+// 관리자 화면에도 띄울 경고 (cohorts.sync_warnings). 로그 한 줄로는 아무도 못 본다.
 // 매 동기화마다 덮어쓰므로, 고치면 다음 동기화에 사라진다.
 const syncWarnings = [];
-// 기수 ID 를 직접 넣어 돌린 경우에도 본다 — 표식이 없으면 다음 자동 실행이 위험하다
-if (!gas.cohortHint) syncWarnings.push('no-cohort-hint');
 if (gas.kimbapReason) syncWarnings.push(`kimbap:${gas.kimbapReason}`);
+
+// 정오 동기화 트리거 (GAS v38~ 가 doGet 때마다 없으면 깐다).
+// 사람이 plcInstallNoonSync 를 한 번 돌려야 하던 시절, 그 한 번이 빠져 정오 동기화가
+// 통째로 안 돌았다 (2026-12). 이제 이 동기화가 도는 것만으로 깔린다.
+if (gas.noonTrigger) {
+  const t = String(gas.noonTrigger);
+  if (t === 'installed') console.log('ℹ️  정오 동기화 트리거를 만들었습니다 (GAS) — 내일부터 12~13시에 돕니다.');
+  else if (t !== 'ok') {
+    console.warn(`⚠️  정오 동기화 트리거를 만들지 못했습니다: ${t}`);
+    syncWarnings.push('noon-trigger');
+  }
+}
 // 김밥 탭을 못 읽었으면 GAS(v35~)가 이유를 준다. 예전에는 조용히 0건이라
 // DG 에서는 열흘 동안 새 신청도 취소도 안 들어온 것을 아무도 몰랐다.
 if (gas.kimbapReason) {
@@ -284,49 +296,72 @@ if (gas.kimbapReason) {
   console.warn(`⚠️  김밥을 읽지 못했습니다: ${why} — 김밥은 이번에 갱신되지 않습니다.\n`);
 }
 
-// ---------------------------------------------------------------- 기수 결정
-// 우선순위
-//   1) 명시한 값 (워크플로우 입력 · --cohort · COHORT_ID)
-//   2) 시트가 스스로 밝힌 기수 (출석부 상단의 'N기' 표식)
-//      읽어온 데이터가 그 기수 것이므로 거기에 쓰는 게 언제나 맞다
-//   3) DB의 활성 기수
-//   4) 2기
-let COHORT_ID = COHORT_ARG;
+// 기수 검사 — 시트가 이 기수의 DB 와 맞는가. 순수 함수 (테스트하려고 떼어 둔다).
+//   sheetSessions [{ session_date, label_norm }]   이번에 시트에서 만든 일정
+//   dbSessions    [{ session_date, label_norm }]   그 기수의 DB 일정
+//   sheetKeys     Set('이름|뒤4')                    시트 명단
+//   dbActive      [{ name, phone }]                그 기수의 DB 활성 인원
+// 처음 만드는 기수는 DB 가 비어 있으므로 아무 문제도 나오지 않는다.
+// 문구에는 날짜 · 주차 이름 · 숫자만 — 공개 로그에 이름을 남기지 않는다.
+function cohortCheckIssues({ sheetSessions, dbSessions, sheetKeys, dbActive }) {
+  const issues = [];
+  const dbByDate = new Map(dbSessions.map(s => [String(s.session_date).slice(0, 10), s.label_norm || '']));
 
-if (COHORT_ID && gas.cohortHint && gas.cohortHint !== COHORT_ID) {
-  // 명시했는데 시트와 다르다 — 엉뚱한 기수에 명단을 밀어넣기 직전이다.
-  // 새 명단이 지난 기수로 들어가고 지난 기수 인원은 전부 inactive 가 된다.
-  console.error(`❌ 시트는 ${gas.cohortHint} 인데 ${COHORT_ID} 로 동기화하려 합니다. 중단합니다.`);
-  console.error('');
-  console.error(`   그대로 진행하면 ${gas.cohortHint} 명단이 ${COHORT_ID} 로 들어가고,`);
-  console.error(`   기존 ${COHORT_ID} 인원은 전부 inactive 로 내려갑니다.`);
-  console.error('');
-  console.error(`   시트대로 넣으시려면 기수 ID 를 비우거나 ${gas.cohortHint} 로 지정하세요.`);
-  process.exit(1);
-}
-
-if (!COHORT_ID) {
-  if (gas.cohortHint) {
-    COHORT_ID = gas.cohortHint;
-    console.log(`ℹ️  기수 자동 결정: ${COHORT_ID} (시트의 기수 표식)`);
-  } else {
-    console.warn('⚠️  시트에 기수 표식이 없습니다.');
-    console.warn("    출석부(DB) 상단 아무 칸에 '3기' 처럼 적어 두시면");
-    console.warn('    엉뚱한 기수로 동기화되는 사고를 자동으로 막습니다.');
-    if (sb) {
-      const { data } = await sb.from('cohorts')
-        .select('id').eq('is_active', true)
-        .order('started_at', { ascending: false }).limit(1).maybeSingle();
-      if (data?.id) {
-        COHORT_ID = data.id;
-        console.log(`ℹ️  기수 자동 결정: ${COHORT_ID} (cohorts.is_active)`);
-      }
+  if (dbByDate.size && sheetSessions.length) {
+    // (가) 날짜 — 시트 날짜의 절반 이상이 이 기수의 DB 일정에 있어야 한다
+    const known = sheetSessions.filter(s => dbByDate.has(s.session_date));
+    if (known.length < sheetSessions.length / 2) {
+      const fresh = sheetSessions.filter(s => !dbByDate.has(s.session_date)).map(s => s.session_date);
+      issues.push({ code: 'dates',
+        msg: `날짜: 시트 ${sheetSessions.length}개 중 ${known.length}개만 이 기수 일정에 있습니다` +
+             ` (처음 보는 날짜 예: ${fresh.slice(0, 4).join(', ')})` });
     }
-    if (!COHORT_ID) {
-      COHORT_ID = '2기';
-      console.log('ℹ️  활성 기수를 찾지 못해 기본값 사용: 2기');
+    // (나) 주차 이름 — 이미 있는 날짜의 이름이 여럿 바뀌면 되감긴 것이다
+    const relabeled = known.filter(s => (dbByDate.get(s.session_date) || '') && s.label_norm &&
+                                        dbByDate.get(s.session_date) !== s.label_norm);
+    if (relabeled.length >= 3) {
+      issues.push({ code: 'labels',
+        msg: `주차 이름: 이미 있는 날짜 ${relabeled.length}개의 이름이 바뀝니다 (예: ` +
+             relabeled.slice(0, 3).map(s => `${s.session_date.slice(5)} ${dbByDate.get(s.session_date)}→${s.label_norm}`).join(', ') + ')' });
     }
   }
+
+  // (다) 명단 — 활성 인원의 30% 넘게 시트에서 빠지면 명단이 통째로 바뀐 것이다
+  if (dbActive.length >= 10) {
+    const gone = dbActive.filter(m => !sheetKeys.has(`${m.name}|${m.phone || ''}`)).length;
+    if (gone / dbActive.length > 0.3) {
+      issues.push({ code: 'roster',
+        msg: `명단: 활성 ${dbActive.length}명 중 ${gone}명이 시트에 없습니다 (평소에는 하차 몇 명 정도)` });
+    }
+  }
+  return issues;
+}
+
+// ---------------------------------------------------------------- 기수 결정
+// 우선순위
+//   1) 명시한 값 (워크플로우 입력 · --cohort · COHORT_ID) — 기수 전환 때
+//   2) DB의 활성 기수 (cohorts.is_active) — 평소
+//
+// 한때 시트 위쪽 칸의 '3기' 표식을 2순위로 두고 대조했는데, 사람이 적는 칸이라
+// 집계 숫자에 덮여 2주 동안 조용히 꺼져 있었다 (2026-11). 시트 사본을 만들면 옛
+// 표식이 따라가는 문제도 있었다. 그 자리는 아래 '기수 검사' 가 시트 내용(날짜 ·
+// 주차 이름 · 명단)을 그 기수의 DB 와 맞대 보는 것으로 대신한다.
+let COHORT_ID = COHORT_ARG;
+
+if (!COHORT_ID && sb) {
+  const { data } = await sb.from('cohorts')
+    .select('id').eq('is_active', true)
+    .order('started_at', { ascending: false }).limit(1).maybeSingle();
+  if (data?.id) {
+    COHORT_ID = data.id;
+    console.log(`ℹ️  기수 자동 결정: ${COHORT_ID} (cohorts.is_active)`);
+  }
+}
+if (!COHORT_ID) {
+  // 예전에는 '2기' 로 떨어졌다. 짐작으로 쓰는 것보다 멈추는 게 낫다.
+  console.error('❌ 어느 기수인지 정하지 못했습니다 — 활성 기수가 없거나 DB 를 읽을 수 없습니다.');
+  console.error('   --cohort=3기 처럼 지정하세요 (dry-run 을 키 없이 돌릴 때도).');
+  process.exit(1);
 }
 
 // 아직 활성 기수가 아니면 앱에 안 보인다. 조용히 넘어가면 "왜 안 바뀌지" 가 된다.
@@ -918,6 +953,58 @@ console.log(`   members    ${members.length}`);
 console.log(`   attendance ${attendance.length}`);
 console.log(`   kimbap     ${kimbapRows.length} (신청 ${kimbapRows.filter(k => k.applied).length})`);
 console.log(`   homework   ${homeworkRows.length}\n`);
+
+// ---------------------------------------------------------------- 기수 검사
+// 시트가 정말 이 기수의 시트인지, 쓰기 전에 DB 와 맞대 본다.
+//
+// 2기 시트를 3기로 고쳐 가던 중 동기화가 돌아 3기 일정 · 주차 이름 · 18명이 2기 DB 에
+// 들어간 일이 있다 (supabase/fix_cohort2_leak.sql). 그때 세 가지가 동시에 어긋났다 —
+// 없던 날짜가 붙었고, 있던 날짜의 이름이 '교리1~6' 으로 되감겼고, 명단이 바뀌었다.
+// 그 셋을 본다. 처음 만드는 기수(DB 에 일정 · 명단이 없음)는 볼 것이 없어 지나간다.
+const runCohortCheck = async () => {
+  if (!sb) {
+    console.log('ℹ️  기수 검사 건너뜀 — DB 키가 없습니다 (dry-run).');
+    return;
+  }
+  const [{ data: dbSessions, error: e1 }, { data: dbActive, error: e2 }] = await Promise.all([
+    sb.from('sessions').select('session_date, label_norm').eq('cohort_id', COHORT_ID),
+    sb.from('members').select('name, phone').eq('cohort_id', COHORT_ID).eq('status', 'active'),
+  ]);
+  if (e1 || e2) throw new Error(`기수 검사용 조회 실패: ${(e1 || e2).message}`);
+
+  const issues = cohortCheckIssues({
+    sheetSessions: sessions,
+    dbSessions: dbSessions || [],
+    sheetKeys: new Set(members.map(m => `${m.name}|${m.phone || ''}`)),
+    dbActive: dbActive || [],
+  });
+  if (!issues.length) {
+    console.log(!(dbSessions || []).length && !(dbActive || []).length
+      ? `ℹ️  기수 검사: ${COHORT_ID} 는 DB 에 일정·명단이 아직 없어 볼 것이 없습니다 (처음 만드는 기수).\n`
+      : `ℹ️  기수 검사 통과 — 시트가 ${COHORT_ID} DB 와 맞습니다.\n`);
+    return;
+  }
+
+  console.error(`\n❌ 시트가 ${COHORT_ID} DB 와 크게 어긋납니다 — 다른 기수의 시트이거나, 시트를 고치는 중일 수 있습니다.`);
+  for (const i of issues) console.error(`   · ${i.msg}`);
+  if (SKIP_COHORT_CHECK) {
+    console.warn('   ⚠️ --skip-cohort-check 로 검사를 건너뛰고 그대로 진행합니다.\n');
+    return;
+  }
+  console.error('');
+  console.error('   아무것도 쓰지 않고 멈춥니다. 시트가 맞다면(일정을 통째로 바꿨거나 명단을 크게 정리한 날)');
+  console.error("   Actions → '시트 → DB 동기화' → '기수 검사 건너뛰기' 를 체크하고 다시 돌리세요.");
+  if (dryRun) {
+    console.error('   (dry-run 이라 원래도 쓰지 않습니다 — 실제 실행이었다면 여기서 멈췄습니다)\n');
+    return;
+  }
+  // 관리자 화면에도 띄운다. 이 기수 행의 경고 칸만 고친다 — 명단 · 출결은 건드리지 않는다.
+  await sb.from('cohorts')
+    .update({ sync_warnings: issues.map(i => `cohort-check:${i.code}`) })
+    .eq('id', COHORT_ID);
+  process.exit(1);
+};
+await runCohortCheck();
 
 if (dryRun) {
   console.log('🔍 DRY RUN — write 없음\n');

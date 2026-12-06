@@ -26,12 +26,20 @@ on:
         type: boolean
         required: false
         default: false
+      skip_cohort_check:
+        description: '기수 검사 건너뛰기 — 시트 날짜·주차 이름·명단이 DB 와 크게 어긋나 멈췄는데, 시트가 맞다는 걸 알 때만'
+        type: boolean
+        required: false
+        default: false
   schedule:
     # 백업이다. 정오 동기화는 GAS 웹앱 프로젝트의 시간 트리거(plcNoonSync)가 맡는다.
     # GitHub 예약은 붐비면 밀린다 — 03:00 UTC(정오)로 두었더니 2026-11 에 매일
     # 7~10시간 늦게 돌았다. 정각이 가장 많이 밀리므로 정각을 피한다.
-    # 05:17 UTC = 14:17 KST. 트리거가 실패해도 하루 한 번은 돈다 (Supabase 7일 pause 방지 겸용).
-    # 둘이 겹쳐도 아래 concurrency 가 차례로 돌린다.
+    # 하루 두 번 건다 — GitHub 이 하루를 통째로 건너뛴 날도 있었다 (2026-12-02).
+    # 23:47 UTC = 08:47 KST · 05:17 UTC = 14:17 KST. 트리거가 없어도 하루 한 번은 돈다
+    # (Supabase 7일 pause 방지 겸용). 이 동기화가 돌면 GAS 가 정오 트리거를 스스로 깐다.
+    # 겹쳐도 아래 concurrency 가 차례로 돌린다.
+    - cron: '47 23 * * *'
     - cron: '17 5 * * *'
 
 concurrency:
@@ -80,6 +88,9 @@ jobs:
           fi
           if [ "${{ github.event.inputs.import_attendance }}" = "true" ]; then
             FLAGS="$FLAGS --import-attendance"
+          fi
+          if [ "${{ github.event.inputs.skip_cohort_check }}" = "true" ]; then
+            FLAGS="$FLAGS --skip-cohort-check"
           fi
           echo "flags:${FLAGS:-(없음)}"
           node scripts/sync-sheet-to-db.mjs $FLAGS

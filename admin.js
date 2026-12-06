@@ -19,10 +19,10 @@ import {
     ONTRACK_WITHIN,
     subscribe,
     isTutorRole,
-} from './scripts/members-data.js?v=133';
-import { matches as hangulMatches } from './scripts/hangul.js?v=133';
-import { registerServiceWorker } from './scripts/sw-update.js?v=133';
-import { sbPostGas, sbSelect } from './scripts/supabase-config.js?v=133';
+} from './scripts/members-data.js?v=134';
+import { matches as hangulMatches } from './scripts/hangul.js?v=134';
+import { registerServiceWorker } from './scripts/sw-update.js?v=134';
+import { sbPostGas, sbSelect } from './scripts/supabase-config.js?v=134';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -30,7 +30,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=133';
+} from './scripts/attendance-matrix.js?v=134';
 
 // 로그인 확인
 if (!sessionStorage.getItem('adminLoggedIn')) {
@@ -2382,9 +2382,18 @@ const SYNC_STALE_MS = 26 * 60 * 60 * 1000;
  */
 // 동기화가 cohorts.sync_warnings 에 남기는 경고 (sync-sheet-to-db.mjs).
 // 로그 한 줄로는 아무도 못 본다 — 시트의 '3기' 표식이 사라졌는데 며칠을 몰랐다.
+//
+// 'no-cohort-hint'(시트 기수 표식 없음)는 표식을 없애면서 더 나오지 않는다. 남아 있던
+// 값은 다음 동기화가 지우지만, 그 전에 화면에 뜨지 않게 null 로 걸러 낸다.
 const SYNC_WARNING_TEXT = {
-    'no-cohort-hint': "⚠️ 시트 출석부(DB) 위쪽(10줄 안 · A~L열)에 기수 표식('3기')이 없습니다 —"
-        + ' 엉뚱한 기수로 들어가는 것을 막는 안전장치라 다시 적어 주세요.',
+    'no-cohort-hint': null,
+    'cohort-check:dates': '⚠️ 동기화를 멈췄습니다 — 시트 날짜가 이 기수 일정과 거의 겹치지 않습니다'
+        + ' (다른 기수의 시트이거나 고치는 중). 시트가 맞다면 Actions 에서 \'기수 검사 건너뛰기\' 로 다시 돌리세요.',
+    'cohort-check:labels': '⚠️ 동기화를 멈췄습니다 — 이미 있는 주차의 이름이 여러 개 바뀝니다.'
+        + ' 시트가 맞다면 Actions 에서 \'기수 검사 건너뛰기\' 로 다시 돌리세요.',
+    'cohort-check:roster': '⚠️ 동기화를 멈췄습니다 — 명단의 30% 넘게 시트에서 빠집니다.'
+        + ' 시트가 맞다면 Actions 에서 \'기수 검사 건너뛰기\' 로 다시 돌리세요.',
+    'noon-trigger': '⚠️ 정오 동기화 트리거를 만들지 못했습니다 — Apps Script 웹앱 프로젝트에서 plcAuthorize ▶ 로 확인해 주세요.',
     'kimbap:no-sheet': "⚠️ '김밥' 탭을 찾지 못해 김밥 신청이 갱신되지 않습니다.",
     'kimbap:no-header': "⚠️ '김밥' 탭 위 10줄 안에 'ID' 머리글이 없어 김밥 신청이 갱신되지 않습니다.",
 };
@@ -2407,7 +2416,9 @@ async function showLastSynced() {
     }
 
     const stale = Date.now() - Date.parse(at) > SYNC_STALE_MS;
-    const warn = warnings.map(w => SYNC_WARNING_TEXT[w] || `⚠️ ${w}`).join(' ');
+    const warn = warnings
+        .map(w => (w in SYNC_WARNING_TEXT ? SYNC_WARNING_TEXT[w] : `⚠️ ${w}`))
+        .filter(Boolean).join(' ');
     setSyncInfo(`마지막 동기화: ${agoText(at)}`
         + (stale ? ' — 하루가 넘었습니다. 일 1회 동기화를 확인해 주세요.' : '')
         + (warn ? ' ' + warn : '')
