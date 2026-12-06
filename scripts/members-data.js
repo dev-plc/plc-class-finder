@@ -11,10 +11,9 @@
 // 읽기만 Supabase 에서 바로 한다 (빠르다). 쓰기는 반드시 GAS 를 거친다 —
 // 앱이 DB 를 직접 쓰면 시트와 두 곳에서 쓰는 꼴이 되어 반드시 어긋난다.
 
-import { matches as hangulMatches } from './hangul.js?v=134';
-import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=134';
+import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=135';
 
-export const MODULE_VERSION = 'members-data v62';
+export const MODULE_VERSION = 'members-data v63';
 
 // 보충 인정 한도. supabase/views.sql 의 makeup_limit() 과 같은 값이어야 한다.
 export const MAKEUP_LIMIT = 3;
@@ -425,19 +424,23 @@ export function getSessions() {
 }
 
 /**
- * (name, phone) 로 단일 인원 조회.
- * 정확 매칭 우선, 실패하면 초성·부분 매칭 (전화번호는 정확 일치 필수).
+ * (name, phone) 로 단일 인원 조회 — 이름과 뒤 4자리가 **정확히** 같은 사람만.
+ *
+ * 한때 정확히 안 맞으면 hangul.js 의 초성·부분 매칭으로 한 번 더 찾았다. 그러면 뒤 4자리만
+ * 알면 이름 자리에 'ㄱ' 한 글자만 넣어도 그 번호의 사람 기록이 열렸다 (출결·조·과제).
+ * 넓게 찾는 것은 관리자 검색칸의 몫이고, 조회는 본인 확인이므로 좁아야 한다.
+ * 공백과 자모 조합 방식(NFC/NFD — 맥·아이폰에서 붙여넣으면 자모가 풀려 올 수 있다)만 맞춰 준다.
  */
+const lookupName = (s) => String(s || '').normalize('NFC').replace(/\s/g, '');
+
 export function findMember(name, phone) {
-  const cleanName = (name || '').trim().replace(/\s/g, '');
-  const cleanPhone = (phone || '').trim().replace(/[^0-9]/g, '');
+  const cleanName = lookupName(name);
+  const cleanPhone = String(phone || '').replace(/[^0-9]/g, '');
   if (!cleanName || !cleanPhone) return null;
 
-  const target = cleanName + cleanPhone;
-  const exact = state.members.find(m => m.id === target || (m.name + m.phone) === target);
-  if (exact) return exact;
-
-  return state.members.find(m => m.phone === cleanPhone && hangulMatches(m.name, cleanName)) || null;
+  return state.members.find(m =>
+    String(m.phone || '') === cleanPhone && lookupName(m.name) === cleanName
+  ) || null;
 }
 
 export function getTeamMembers(teamName) {
