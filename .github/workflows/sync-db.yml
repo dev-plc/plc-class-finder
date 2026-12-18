@@ -54,7 +54,9 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # GAS 를 한 번에 5분까지 기다리고 한 번 더 부른다 (sync-sheet-to-db.mjs GAS_TRIES).
+    # 10분이면 두 번째 시도 도중에 잘린다.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
@@ -128,6 +130,9 @@ jobs:
               '- `GAS 응답 실패: HTTP 404` — 웹앱을 "새 배포" 로 만들어 URL 이 바뀌었다.',
               '  Apps Script → 배포 관리 에서 URL 을 복사해 `GAS_API_URL` 시크릿을 갱신하세요.',
               '- `HTTP 401 / 403` — 배포의 액세스 권한이 "모든 사용자" 가 아니다.',
+              '- `응답을 받지 못했습니다` · `JSON 이 아닙니다` (Google 오류 페이지) — doGet 이 느려졌다.',
+              '  Apps Script 웹앱 프로젝트 → 실행 에서 doGet 의 기간·상태를 보고,',
+              '  성공한 실행 로그의 `GAS 단계별` 줄에서 가장 긴 단계(탭)를 보세요.',
               '- Supabase 가 pause 됐다 — 대시보드에서 깨우세요.',
               '',
               '급하면 관리자 화면의 **⟳ 시트에서 지금 가져오기** 로 즉시 돌릴 수 있습니다.',
@@ -168,6 +173,8 @@ jobs:
             echo "  \`2026-09-20\` 처럼 적어야 합니다 (로그에 원문이 따옴표로 찍힙니다)."
             echo "- \`GAS 응답 실패: HTTP 404\` — 웹앱 URL 이 바뀌었습니다. \`GAS_API_URL\` 시크릿 갱신."
             echo "- \`HTTP 401 / 403\` — 배포 액세스 권한이 '모든 사용자' 가 아닙니다."
+            echo "- \`응답을 받지 못했습니다\` · \`JSON 이 아닙니다\` — doGet 이 느려졌습니다."
+            echo "  Apps Script 웹앱 프로젝트 → 실행 에서 doGet 기간·상태, 성공한 로그의 \`GAS 단계별\` 줄을 보세요."
             echo "- Supabase pause — 대시보드에서 깨우세요."
             echo ""
             echo "급하면 관리자 화면의 **⟳ 시트에서 지금 가져오기** 로 즉시 돌릴 수 있습니다."

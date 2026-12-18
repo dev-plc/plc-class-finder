@@ -10,6 +10,11 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v39): doGet 이 단계별로 걸린 시간을 응답에 싣는다
+//   - 응답에 timings 를 싣는다 (시트 열기 · 김밥 · 과제 · 안내방 · 출석부 · 트리거 확인 · 합계, ms).
+//     동기화 로그가 'GAS 단계별: …' 한 줄로 찍는다. 2026-12-13 저녁부터 doGet 이 20초 안쪽에서
+//     1~2분 넘게로 느려져 동기화가 90초에 끊기고 실패했는데, 어느 탭이 느린지 알 길이 없었다.
+//
 // 핵심 변경 (v38): 기수 표식을 없앤다 · 정오 트리거를 스스로 깐다
 //   - 출석부 위쪽의 '3기' 표식을 더 읽지 않는다 (cohortHint 응답도 뺐다). 사람이 적는
 //     칸이라 집계 숫자에 덮여 2주 동안 조용히 꺼져 있었다 (2026-11). 그 자리는
@@ -159,7 +164,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 38;   // + 기수 표식 없앰 · 정오 트리거를 스스로 깐다
+var PLC_GAS_VERSION = 39;   // + 응답에 단계별 시간(timings)
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -794,7 +799,14 @@ function doGet(e) {
   }
 
   try {
+    // 단계별 시간 (v39). 시트는 처음 값을 읽을 때 재계산을 기다리므로, 수식이 무거우면
+    // '시트 열기' 가 아니라 처음 읽는 '김밥' 단계가 길게 나올 수 있다.
+    var timings = {};
+    var tStart = Date.now(), tMark = tStart;
+    var lap_ = function(k) { var n = Date.now(); timings[k] = n - tMark; tMark = n; };
+
     var ss = SpreadsheetApp.openById(SHEET_ID);
+    lap_("open");
     var tz = Session.getScriptTimeZone();
     var today = new Date();
     var todayNorm = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -952,6 +964,8 @@ function doGet(e) {
       }
     }
 
+    lap_("kimbap");
+
     // =========================================================
     // 과제 탭 — 폼 응답 로그 (사람당 여러 행 가능)
     // =========================================================
@@ -1000,6 +1014,8 @@ function doGet(e) {
       }
     }
 
+    lap_("homework");
+
     // =========================================================
     // 새가족링크 탭 (기존 그대로)
     // =========================================================
@@ -1034,6 +1050,8 @@ function doGet(e) {
         }
       }
     }
+
+    lap_("links");
 
     // =========================================================
     // 출석부(DB) 탭 (기존 그대로)
@@ -1129,6 +1147,11 @@ function doGet(e) {
 
       jsonData.push(obj);
     }
+    lap_("roster");
+
+    var noonTrigger = plcEnsureNoonSync_();   // 'ok' | 'installed' | 'error: …' (v38)
+    lap_("trigger");
+    timings.total = Date.now() - tStart;
 
     return output.setContent(JSON.stringify({
       success: true,
@@ -1140,11 +1163,13 @@ function doGet(e) {
       homework: homeworkMap,    // 신규
       sessionLabels: sessionLabels, // { "03/15": "교리1", ... } 출석부의 강의명 행
       kimbapReason: kimbapReason,   // 김밥을 못 읽었으면 왜인지 (v35)
-      noonTrigger: plcEnsureNoonSync_()   // 'ok' | 'installed' | 'error: …' (v38)
+      noonTrigger: noonTrigger,     // (v38)
+      timings: timings              // 단계별 ms — open·kimbap·homework·links·roster·trigger·total (v39)
     }));
   } catch (e) {
+    // 어디까지 갔다가 멈췄는지 (v39). 처음 단계에서 터졌으면 비어 있다.
     return output.setContent(JSON.stringify({
-      success: false, version: currentVersion, message: e.message
+      success: false, version: currentVersion, message: e.message, timings: timings || null
     }));
   }
 }

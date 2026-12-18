@@ -19,10 +19,10 @@ import {
     ONTRACK_WITHIN,
     subscribe,
     isTutorRole,
-} from './scripts/members-data.js?v=136';
-import { matches as hangulMatches } from './scripts/hangul.js?v=136';
-import { registerServiceWorker } from './scripts/sw-update.js?v=136';
-import { sbPostGas, sbSelect } from './scripts/supabase-config.js?v=136';
+} from './scripts/members-data.js?v=137';
+import { matches as hangulMatches } from './scripts/hangul.js?v=137';
+import { registerServiceWorker } from './scripts/sw-update.js?v=137';
+import { sbPostGas, sbSelect } from './scripts/supabase-config.js?v=137';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -30,7 +30,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=136';
+} from './scripts/attendance-matrix.js?v=137';
 
 // 로그인 확인
 if (!sessionStorage.getItem('adminLoggedIn')) {
@@ -2334,7 +2334,9 @@ function setSyncInfo(text, kind) {
 // 사람이 23~46초를 기다렸다가 [화면 새로 고침] 을 한 번 더 눌러야 했다.
 // 동기화가 마지막에 cohorts.synced_at 을 남기므로, 그 값이 앞서면 끝난 것이다.
 const SYNC_POLL_MS  = 5000;     // 조회 한 줄이라 가볍다
-const SYNC_WAIT_MS  = 180000;   // 3분. 보통 1분 안에 끝난다
+// 보통 1분 안에 끝난다. 그런데 GAS 가 느린 날은 응답만 2~5분이다 (2026-12-13~) —
+// 동기화가 GAS 를 5분까지 기다리므로, 3분에 손을 놓으면 끝나는 것을 못 본다.
+const SYNC_WAIT_MS  = 360000;   // 6분
 const SYNC_BLIND_MS = 60000;    // synced_at 이 아직 없을 때 그냥 기다리는 시간
 
 let syncPollTimer = null;
@@ -2394,6 +2396,9 @@ const SYNC_WARNING_TEXT = {
     'cohort-check:roster': '⚠️ 동기화를 멈췄습니다 — 명단의 30% 넘게 시트에서 빠집니다.'
         + ' 시트가 맞다면 Actions 에서 \'기수 검사 건너뛰기\' 로 다시 돌리세요.',
     'noon-trigger': '⚠️ 정오 동기화 트리거를 만들지 못했습니다 — Apps Script 웹앱 프로젝트에서 plcAuthorize ▶ 로 확인해 주세요.',
+    // 받기는 했지만 느렸다. 더 느려지면 동기화가 실패한다 — 그 전에 보이게 (평소 7~21초).
+    'gas-slow': '⚠️ 시트(GAS) 응답이 느립니다 — 더 느려지면 동기화가 실패합니다.'
+        + ' Actions 의 동기화 로그 \'GAS 단계별\' 줄에서 가장 긴 단계의 탭을 확인해 주세요.',
     'kimbap:no-sheet': "⚠️ '김밥' 탭을 찾지 못해 김밥 신청이 갱신되지 않습니다.",
     'kimbap:no-header': "⚠️ '김밥' 탭 위 10줄 안에 'ID' 머리글이 없어 김밥 신청이 갱신되지 않습니다.",
 };

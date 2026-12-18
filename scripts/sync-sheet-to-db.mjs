@@ -173,11 +173,11 @@ function gasFailHint(status) {
 // 그날 낸 과제가 다음 날 사람이 손으로 동기화할 때까지 안 들어왔다.
 //
 // Apps Script 는 재배포하는 동안, 그리고 앞단이 붐빌 때 잠깐씩 404·5xx 를
-// 낸다. 그 순간에 크론이 걸리면 하루를 통째로 잃는다. 그래서 몇 번 더 본다.
+// 낸다. 그 순간에 크론이 걸리면 하루를 통째로 잃는다. 그래서 한 번 더 본다.
 // 배포가 정말 사라진 경우라면 몇 번을 봐도 404 라 결론은 같다 — 늦어질 뿐이다.
 //
 // 응답이 아예 안 오고 매달리는 경우도 있어 시도마다 시간을 끊는다
-// (실패한 그 요청은 404 를 받기까지 55초를 썼다).
+// (실패한 그 요청은 404 를 받기까지 55초를 썼다). 얼마나 길게 기다리는지는 아래 GAS_TRIES 옆.
 // 토큰이 있으면 붙인다 (GitHub Secrets GAS_API_TOKEN = GAS 스크립트 속성 API_TOKEN).
 // doGet 은 명단 전체를 돌려주는데 웹앱 URL 은 이 공개 저장소에 적혀 있다 — 토큰이
 // 없으면 누구나 받아 간다. 예전에는 '?t=' 를 문자열로 붙여서 URL 에 이미 쿼리가
@@ -189,52 +189,106 @@ function gasRequestUrl() {
   return u.toString();
 }
 
-const GAS_TRIES = 3;
-const GAS_TRY_TIMEOUT_MS = 90_000;
+// 한 번을 길게 기다리고, 다시 부르는 것은 한 번만 한다.
+//
+// 2026-12-13 저녁부터 doGet 이 20초 안쪽에서 1~2분 넘게로 느려졌다. 시도마다 90초에
+// 끊고 다시 불렀더니 16번 중 13번 실패했다. 그런데 끊어도 GAS 실행은 서버에서 끝까지
+// 돈다 — 짧게 끊고 또 부르면 느린 실행이 겹쳐 쌓일 뿐이다. 웹앱 한 번의 한도는 6분이다.
+// (시험할 때만 env 로 줄인다: GAS_TRY_TIMEOUT_MS · GAS_RETRY_WAIT_MS)
+const GAS_TRIES = 2;
+const GAS_TRY_TIMEOUT_MS = Number(process.env.GAS_TRY_TIMEOUT_MS) || 300_000;
+const GAS_RETRY_WAIT_MS  = Number(process.env.GAS_RETRY_WAIT_MS)  || 30_000;
+// 평소 응답은 7~21초였다 (2026-12 실측). 이보다 길거나 다시 불러야 받았으면 관리자 화면에 알린다.
+const GAS_SLOW_MS = 40_000;
 const RETRIABLE = new Set([404, 408, 429, 500, 502, 503, 504]);
 
-let res = null;
+// JSON 이 아닌 응답(Google 오류 페이지 · 로그인 페이지)에서 사람이 읽을 글만 뽑는다.
+// 앞 120자만 찍던 때는 '<script nonce=…' 뿐이라 무슨 오류인지 알 수 없었다.
+// 긴 ID 모양 토큰(배포·문서 ID 등)은 가린다 — 공개 로그다.
+function htmlReason(raw) {
+  const s = String(raw || '');
+  const title = (s.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/\s+/g, ' ').trim();
+  let body = s
+    .replace(/<(script|style|noscript|title)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ').trim();
+  const text = [title, body].filter(Boolean).join(' — ') || s.slice(0, 120).replace(/\s+/g, ' ');
+  return text.replace(/[A-Za-z0-9_-]{25,}/g, '…').slice(0, 200);
+}
+
+let gas = null;
+let gasMs = 0, gasTry = 0;
+let lastFail = { why: '', status: 0, page: '' };
 for (let attempt = 1; attempt <= GAS_TRIES; attempt++) {
-  let why = '';
+  const t0 = Date.now();
+  let retriable = true;
   try {
-    res = await fetch(gasRequestUrl(),
-                      { signal: AbortSignal.timeout(GAS_TRY_TIMEOUT_MS) });
-    if (res.ok) break;
-    why = `HTTP ${res.status}`;
-    if (!RETRIABLE.has(res.status)) break;   // 401·403 은 다시 물어도 같다
+    const res = await fetch(gasRequestUrl(),
+                            { signal: AbortSignal.timeout(GAS_TRY_TIMEOUT_MS) });
+    const raw = await res.text();
+    if (!res.ok) {
+      lastFail = { why: `HTTP ${res.status}`, status: res.status, page: htmlReason(raw) };
+      retriable = RETRIABLE.has(res.status);   // 401·403 은 다시 물어도 같다
+    } else {
+      try {
+        gas = JSON.parse(raw);
+        gasMs = Date.now() - t0;
+        gasTry = attempt;
+        break;
+      } catch {
+        // 200 인데 HTML — 배포가 로그인 페이지로 넘기거나(권한), Google 앞단의 오류 페이지.
+        // 앞단 오류는 잠깐씩이라 한 번 더 본다 (예전에는 바로 포기했다).
+        lastFail = { why: 'JSON 이 아닌 응답', status: res.status, page: htmlReason(raw) };
+      }
+    }
   } catch (e) {
-    res = null;
-    why = e?.name === 'TimeoutError' ? `${GAS_TRY_TIMEOUT_MS / 1000}초 안에 응답 없음` : String(e?.message || e);
+    lastFail = {
+      why: e?.name === 'TimeoutError' ? `${GAS_TRY_TIMEOUT_MS / 1000}초 안에 응답 없음` : String(e?.message || e),
+      status: 0, page: '',
+    };
   }
-  if (attempt === GAS_TRIES) break;
-  const waitMs = 5000 * attempt;            // 5초 → 10초
-  console.log(`   ↻ ${attempt}/${GAS_TRIES} 실패 (${why}) — ${waitMs / 1000}초 후 다시 시도`);
-  await new Promise(r => setTimeout(r, waitMs));
+  if (attempt === GAS_TRIES || !retriable) break;
+  const took = Math.round((Date.now() - t0) / 1000);
+  console.log(`   ↻ ${attempt}/${GAS_TRIES} 실패 (${lastFail.why} · ${took}초) — ${GAS_RETRY_WAIT_MS / 1000}초 후 다시 시도`);
+  if (lastFail.page) console.log(`     페이지 내용: ${lastFail.page}`);
+  await new Promise(r => setTimeout(r, GAS_RETRY_WAIT_MS));
 }
 
-if (!res) {
-  console.error(`❌ GAS 에 ${GAS_TRIES}번 요청했지만 응답을 받지 못했습니다.`);
-  gasFailHint(0);
-  process.exit(1);
-}
-if (!res.ok) {
-  console.error(`❌ GAS 응답 실패: HTTP ${res.status} (${GAS_TRIES}번 시도)`);
-  gasFailHint(res.status);
+if (!gas) {
+  if (lastFail.status === 0) {
+    console.error(`❌ GAS 에 ${GAS_TRIES}번 요청했지만 응답을 받지 못했습니다 (${lastFail.why}).`);
+    console.error('   doGet 이 느려진 것입니다. Apps Script 웹앱 프로젝트 → 왼쪽 "실행" 에서');
+    console.error('   doGet 의 기간 · 상태를 보세요. 성공한 날 로그의 "GAS 단계별" 줄이 어느 탭이 느린지 알려 줍니다.');
+  } else if (lastFail.why.startsWith('HTTP')) {
+    console.error(`❌ GAS 응답 실패: ${lastFail.why}`);
+  } else {
+    console.error('❌ GAS 응답이 JSON 이 아닙니다 — 로그인 페이지(배포 권한)이거나 Google 쪽 오류 페이지입니다.');
+  }
+  if (lastFail.page) console.error(`   페이지 내용: ${lastFail.page}`);
+  gasFailHint(lastFail.status);
   process.exit(1);
 }
 
-// 배포가 로그인 페이지로 넘기면 200 + HTML 이 돌아온다. JSON 파싱 오류보다 먼저 잡는다.
-const raw = await res.text();
-let gas;
-try {
-  gas = JSON.parse(raw);
-} catch {
-  console.error('❌ GAS 응답이 JSON 이 아닙니다 (로그인 페이지일 가능성이 큽니다).');
-  console.error(`   앞부분: ${raw.slice(0, 120).replace(/\s+/g, ' ')}`);
-  gasFailHint(res.status);
+// 단계별 시간 (GAS v39~). 어느 탭을 읽다가 느려졌는지 — 로그 한 줄로 남긴다.
+const GAS_STAGES = { open: '열기', kimbap: '김밥', homework: '과제', links: '안내방', roster: '출석부', trigger: '트리거' };
+function timingsLine(t) {
+  if (!t || typeof t !== 'object') return '';
+  const sec = ms => `${(ms / 1000).toFixed(1)}초`;
+  const parts = Object.entries(GAS_STAGES)
+    .filter(([k]) => typeof t[k] === 'number')
+    .map(([k, label]) => `${label} ${sec(t[k])}`);
+  if (typeof t.total === 'number') parts.push(`합계 ${sec(t.total)}`);
+  return parts.join(' · ');
+}
+
+if (!gas.success) {
+  console.error('❌ GAS success=false:', gas.message);
+  const line = timingsLine(gas.timings);
+  if (line) console.error(`   GAS 단계별 (멈추기 전까지): ${line}`);
   process.exit(1);
 }
-if (!gas.success) { console.error('❌ GAS success=false:', gas.message); process.exit(1); }
 
 const rows       = Array.isArray(gas.data) ? gas.data : [];
 const kimbapIn   = gas.kimbap   || {};
@@ -270,12 +324,28 @@ const homeworkIn = gas.homework || {};
   }
 }
 
-console.log(`   GAS v${gas.version} · ${rows.length}명 · kimbap ${Object.keys(kimbapIn).length} · homework ${Object.keys(homeworkIn).length}\n`);
+console.log(`   GAS v${gas.version} · ${rows.length}명 · kimbap ${Object.keys(kimbapIn).length} · homework ${Object.keys(homeworkIn).length}`
+          + ` · 응답 ${Math.round(gasMs / 1000)}초${gasTry > 1 ? ` (${gasTry}번째 시도)` : ''}`);
+{
+  const line = timingsLine(gas.timings);
+  // 스크립트가 돈 시간과 응답 시간의 차이 = 스크립트 밖에서 기다린 시간 (Google 쪽 대기·시작).
+  // 이것이 크면 시트가 아니라 Apps Script 쪽이 붐비는 것이다.
+  const outside = typeof gas.timings?.total === 'number' ? Math.max(0, gasMs - gas.timings.total) : null;
+  if (line) console.log(`   GAS 단계별: ${line}${outside != null ? ` · 스크립트 밖 ${(outside / 1000).toFixed(1)}초` : ''}`);
+}
+console.log('');
 
 // 관리자 화면에도 띄울 경고 (cohorts.sync_warnings). 로그 한 줄로는 아무도 못 본다.
 // 매 동기화마다 덮어쓰므로, 고치면 다음 동기화에 사라진다.
 const syncWarnings = [];
 if (gas.kimbapReason) syncWarnings.push(`kimbap:${gas.kimbapReason}`);
+
+// GAS 가 느리다 — 이번에는 받았지만 더 느려지면 동기화가 실패한다. 실패하기 전에 보이게.
+if (gasMs > GAS_SLOW_MS || gasTry > 1) {
+  console.warn(`⚠️  GAS 응답이 느립니다 (${Math.round(gasMs / 1000)}초${gasTry > 1 ? `, ${gasTry}번째 시도에 받음` : ''} · 평소 7~21초).`);
+  console.warn('    위 "GAS 단계별" 줄에서 가장 긴 단계의 탭을 보세요 (그 탭이나 시트 전체의 무거운 수식).');
+  syncWarnings.push('gas-slow');
+}
 
 // 정오 동기화 트리거 (GAS v38~ 가 doGet 때마다 없으면 깐다).
 // 사람이 plcInstallNoonSync 를 한 번 돌려야 하던 시절, 그 한 번이 빠져 정오 동기화가
