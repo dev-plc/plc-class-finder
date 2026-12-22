@@ -10,6 +10,13 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v40): 토큰 검사를 try 안으로
+//   - 토큰 검사(스크립트 속성 읽기)가 try 앞에 있어서, 그 서비스가 잠깐 안 될 때 JSON 대신
+//     Google HTML 오류 페이지가 나갔다 (2026-12-18 12:54, 0.85초 만에 '실패'). 이제 메시지가
+//     JSON 으로 나가고 동기화 로그에 그대로 찍힌다.
+//   - 배포 화면의 '버전 41' 같은 번호는 **배포 번호**다. 이 코드의 번호(v40)와 다르다 —
+//     배포됐는지는 동기화 로그 첫 줄의 'GAS v40' 으로 본다.
+//
 // 핵심 변경 (v39): doGet 이 단계별로 걸린 시간을 응답에 싣는다
 //   - 응답에 timings 를 싣는다 (시트 열기 · 김밥 · 과제 · 안내방 · 출석부 · 트리거 확인 · 합계, ms).
 //     동기화 로그가 'GAS 단계별: …' 한 줄로 찍는다. 2026-12-13 저녁부터 doGet 이 20초 안쪽에서
@@ -164,7 +171,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 39;   // + 응답에 단계별 시간(timings)
+var PLC_GAS_VERSION = 40;   // + 토큰 검사를 try 안으로 (v39: 응답에 단계별 시간)
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -791,14 +798,17 @@ function doGet(e) {
   var output = ContentService.createTextOutput().setMimeType(ContentService.MimeType.JSON);
   var currentVersion = PLC_GAS_VERSION;
 
-  if (!plcCheckToken_(e)) {
-    return output.setContent(JSON.stringify({
-      success: false, version: currentVersion,
-      message: "토큰이 필요합니다. GAS 스크립트 속성 API_TOKEN 과 GitHub Secrets GAS_API_TOKEN 을 맞추세요."
-    }));
-  }
-
   try {
+    // 토큰 검사도 try 안에 둔다 (v40). 스크립트 속성(PropertiesService)이 잠깐 안 될 때
+    // try 밖에서 터지면 Google 이 HTML 오류 페이지를 돌려줘 무슨 일인지 알 수 없었다
+    // (2026-12-18 12:54, 0.85초 만에 '실패'). 안에서 잡으면 메시지가 JSON 으로 나간다.
+    if (!plcCheckToken_(e)) {
+      return output.setContent(JSON.stringify({
+        success: false, version: currentVersion,
+        message: "토큰이 필요합니다. GAS 스크립트 속성 API_TOKEN 과 GitHub Secrets GAS_API_TOKEN 을 맞추세요."
+      }));
+    }
+
     // 단계별 시간 (v39). 시트는 처음 값을 읽을 때 재계산을 기다리므로, 수식이 무거우면
     // '시트 열기' 가 아니라 처음 읽는 '김밥' 단계가 길게 나올 수 있다.
     var timings = {};

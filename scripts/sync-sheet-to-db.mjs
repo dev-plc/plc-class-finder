@@ -198,8 +198,10 @@ function gasRequestUrl() {
 const GAS_TRIES = 2;
 const GAS_TRY_TIMEOUT_MS = Number(process.env.GAS_TRY_TIMEOUT_MS) || 300_000;
 const GAS_RETRY_WAIT_MS  = Number(process.env.GAS_RETRY_WAIT_MS)  || 30_000;
-// 평소 응답은 7~21초였다 (2026-12 실측). 이보다 길거나 다시 불러야 받았으면 관리자 화면에 알린다.
-const GAS_SLOW_MS = 40_000;
+// 평소 응답은 5~35초다 (2026-12-19~22, 12번 실측. 그 전 주는 7~21초). 이보다 길거나 다시 불러야
+// 받았으면 관리자 화면에 알린다. 처음에 40초로 뒀는데 저녁에 30~33초가 흔해 여유가 7초뿐이었다 —
+// 붉은 경고가 걸핏하면 뜨면 아무도 안 본다. 실패선은 5분이라 60초도 충분히 이르다.
+const GAS_SLOW_MS = 60_000;
 const RETRIABLE = new Set([404, 408, 429, 500, 502, 503, 504]);
 
 // JSON 이 아닌 응답(Google 오류 페이지 · 로그인 페이지)에서 사람이 읽을 글만 뽑는다.
@@ -342,7 +344,7 @@ if (gas.kimbapReason) syncWarnings.push(`kimbap:${gas.kimbapReason}`);
 
 // GAS 가 느리다 — 이번에는 받았지만 더 느려지면 동기화가 실패한다. 실패하기 전에 보이게.
 if (gasMs > GAS_SLOW_MS || gasTry > 1) {
-  console.warn(`⚠️  GAS 응답이 느립니다 (${Math.round(gasMs / 1000)}초${gasTry > 1 ? `, ${gasTry}번째 시도에 받음` : ''} · 평소 7~21초).`);
+  console.warn(`⚠️  GAS 응답이 느립니다 (${Math.round(gasMs / 1000)}초${gasTry > 1 ? `, ${gasTry}번째 시도에 받음` : ''} · 평소 5~35초).`);
   console.warn('    위 "GAS 단계별" 줄에서 가장 긴 단계의 탭을 보세요 (그 탭이나 시트 전체의 무거운 수식).');
   syncWarnings.push('gas-slow');
 }
