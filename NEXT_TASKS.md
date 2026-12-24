@@ -180,6 +180,8 @@
 ### 지금 사람이 해야 하는 것
 
 - [ ] **출석부 매주 보관 · 결석자 확인 메뉴 (시트 프로젝트 v41, 2026-12-24)** — 재배포 없음, 붙여넣기만
+  - 2026-12-24 사용자: 붙여넣고 3기 보기용 시트 지정함. **남은 확인: 첫 자동 복사 12/26(토) 밤 9시** —
+    보기용 시트에 '출석부(강의명)' 탭이 생겼는지 · Apps Script '실행' 에 plcArchiveWeekly 가 '완료됨' 인지
   1. 출석부 스프레드시트 → 확장 프로그램 → Apps Script (시트에 붙은 프로젝트) →
      새 파일 `archiveAttendance` 에 `scripts/gas/archiveAttendance.js` 붙여넣기 +
      `pullAttendance` 를 새 `scripts/gas/pullAttendance.js` 로 교체 → 저장
