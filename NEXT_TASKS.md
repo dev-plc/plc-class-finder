@@ -277,8 +277,12 @@
     `20261011` 을 날짜로 읽는다 · 시트 기수 표식이 없으면 관리자 화면에 경고 · 표식도 위 10줄까지 찾는다
 
 - [ ] **안 쓰는 민감 열 닫기 (v129, 2026-11-23)** — 순서가 바뀌면 조회 화면이 죽는다
-  - ⚠️ **2026-12-24 확인: 아직 실행되지 않았다.** anon 이 members 표 전체를 읽는다 (has_table_privilege = true) —
-    연락처 전체 · 결혼 · 메모(건강 · 신변 메모 포함)가 공개 키로 열려 있다. 사이트는 v137 이라 1번 조건은 이미 맞다
+  - 2026-12-24 확인: 그때까지 실행되지 않아 anon 이 members 표 전체(연락처 · 결혼 · 메모)를 읽고 있었다.
+    **같은 날 사용자 승인으로 실행함** (사이트 v137). 확인: members 표 전체 읽기 false · 닫힘 = full_phone · gender ·
+    marital · telegram_ok · sms_ok · note · updated_at · admin_note · needs_review · created_at ·
+    v_completion_status.admin_note 거절. anon 역할로 화면 요청(MEMBER_COLS · 판정 뷰 · GAS 의 id,name,phone)은 그대로 받음.
+    쓰기(insert · update · delete)는 원래 9개 표 모두 막혀 있음
+  - **남은 것: 4번 — 조회 · 튜터 · 관리자 화면이 그대로 뜨는지 사람이 한 번 열어 본다** (여기서는 사이트가 DB 에 닿지 못해 못 봄)
   1. 사이트가 **v129** 인지 시크릿 창에서 확인 (관리자 배지 · 조회 화면)
   2. Supabase SQL 편집기에서 `supabase/lock_member_columns.sql` 실행
   3. 맨 아래 확인 조회: full_phone · gender · marital · note · telegram_ok · sms_ok · admin_note = **닫힘**,
