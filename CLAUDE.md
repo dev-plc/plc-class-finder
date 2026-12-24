@@ -189,7 +189,11 @@ GAS 웹앱은 `application/json` 을 받으면 preflight 때문에 CORS 로 막�
   members 의 연락처 전체·결혼·메모가 누구에게나 읽혔다.
   - members 는 **화면이 쓰는 열만** anon 에 준다 (`supabase/lock_member_columns.sql`).
     새 열을 화면에서 쓰려면 그 grant 목록과 `members-data.js` 의 `MEMBER_COLS` 에 같이 넣는다.
-    `select=*` 는 거절된다 — 쓰지 않는다
+    `select=*` 는 거절된다 — 쓰지 않는다.
+    **파일이 있다고 잠긴 것이 아니다** — 2026-12-24 에 보니 이 파일이 실행되지 않아 표 전체가 열려 있었다.
+    잠금을 말하기 전에 `has_table_privilege('anon','public.members','select')` 로 확인한다 (false 여야 한다)
+  - **`cohort_results`(기수 결과 · 하차 사유 메모)는 anon 에 아예 주지 않는다** (`supabase/cohort_results.sql`).
+    Supabase 는 새 표에 anon 권한을 기본으로 주므로, 새 표를 만들면 revoke 를 같이 적는다
   - **뷰는 만든 사람 권한으로 돌아 표의 잠금을 건너뛴다.** 뷰에 민감한 열을 넣으면 뷰에서 따로
     막아야 한다 (`v_completion_status` 의 `admin_note` 처럼)
   - 이름·뒤 4자리·조·출결은 아직 공개로 읽힌다. 관리자 로그인 · 조회를 서버 함수로 옮기는
