@@ -1470,6 +1470,7 @@ body.dark-mode .sync-info { color: #9ca3af; }
 .cp-item.cp-go   { box-shadow: inset 4px 0 0 #98a2b3; }
 .cp-item.cp-warn { box-shadow: inset 4px 0 0 #f79009; background: #fffcf5; }
 .cp-item.cp-bad  { box-shadow: inset 4px 0 0 #d92d20; background: #fffbfa; }
+.cp-item.cp-ask  { box-shadow: inset 4px 0 0 #7c3aed; }
 
 .cp-score { font-size: 15px; font-weight: 800; color: #101828; white-space: nowrap; }
 .cp-of { font-size: 12px; font-weight: 600; color: #98a2b3; }
@@ -1496,6 +1497,56 @@ body.dark-mode .cp-item.cp-warn { background: #2a2113; }
 body.dark-mode .cp-item.cp-bad  { background: #2a1a1a; }
 body.dark-mode .cp-score { color: #f3f4f6; }
 body.dark-mode .cp-todo { background: #1f2937; border-color: #374151; color: #d1d5db; }
+
+/* ── 기수 결과 ──────────────────────────────────────────────────────────
+   패널 · 갈래 칸 · 명단은 수료 현황(.ab-* · .cp-*)을 그대로 쓴다.
+   여기 있는 것은 이 탭에만 있는 것들이다. */
+.ab-field .ab-input {
+    width: 100%; height: 38px; padding: 0 11px;
+    font-size: 14px; font-family: inherit; color: #101828;
+    border: 1px solid #d0d5dd; border-radius: 8px; background: #fff;
+    box-sizing: border-box;
+}
+.ab-field .ab-input::placeholder { color: #98a2b3; }
+.ab-field .input-clearable > .ab-input { padding-right: 42px; }   /* ✕ 자리 (위 padding 이 덮지 않게) */
+.cr-cohort {
+    flex: 0 0 auto; font-size: 11px; font-weight: 800; color: #1849a9;
+    background: #eff4ff; border: 1px solid #c7d7fe; border-radius: 6px; padding: 2px 7px;
+}
+.cr-outcome {
+    font-size: 12px; font-weight: 800; white-space: nowrap;
+    border-radius: 6px; padding: 2px 8px; border: 1px solid transparent;
+}
+.cr-outcome.cr-done { color: #027a48; background: #ecfdf3; border-color: #abefc6; }
+.cr-outcome.cr-warn { color: #b54708; background: #fffaeb; border-color: #fedf89; }
+.cr-outcome.cr-bad  { color: #b42318; background: #fef3f2; border-color: #fecdca; }
+.cr-outcome.cr-ask  { color: #6941c6; background: #f9f5ff; border-color: #d6bbfb; }
+.cr-outcome.cr-go   { color: #475467; background: #f9fafb; border-color: #e6e8ec; }
+.cr-mark { font-size: 12px; font-weight: 700; color: #b54708; white-space: nowrap; }
+.cr-src  { font-size: 11px; color: #98a2b3; white-space: nowrap; }
+/* 다른 기수에도 있는 사람 — '전에 수료했나' 를 줄에서 바로 본다 */
+.cr-other {
+    font-size: 11px; font-weight: 600; color: #475467; white-space: nowrap;
+    background: #f2f4f7; border: 1px dashed #d0d5dd; border-radius: 5px; padding: 1px 6px;
+}
+#crNote { color: #475467; background: #f9fafb; line-height: 1.6; }
+
+body.dark-mode .ab-field .ab-input { background: #111827; color: #e5e7eb; border-color: #4b5563; }
+body.dark-mode .cr-cohort { background: #111c33; border-color: #1e3a8a; color: #93c5fd; }
+body.dark-mode .cr-outcome.cr-done { background: #10241a; border-color: #166534; color: #86efac; }
+body.dark-mode .cr-outcome.cr-warn { background: #2a2113; border-color: #854d0e; color: #fcd34d; }
+body.dark-mode .cr-outcome.cr-bad  { background: #2a1a1a; border-color: #991b1b; color: #fca5a5; }
+body.dark-mode .cr-outcome.cr-ask  { background: #1e1630; border-color: #5b3fa0; color: #c4b5fd; }
+body.dark-mode .cr-outcome.cr-go   { background: #1f2937; border-color: #374151; color: #d1d5db; }
+body.dark-mode .cr-mark { color: #fcd34d; }
+body.dark-mode .cr-other { background: #1f2937; border-color: #4b5563; color: #d1d5db; }
+body.dark-mode #crNote { background: #111827; color: #9ca3af; }
+
+/* 휴대폰: 패널이 위에 붙어 다니므로(sticky) 네 칸을 한 줄씩 쌓으면 화면 절반을 가린다.
+   기수 · 조는 짧은 셀렉트라 한 줄에 나란히 둔다. */
+@media (max-width: 480px) {
+    #resultsTab .ab-field:nth-child(-n+2) { flex: 1 1 calc(50% - 7px); }
+}
 
 body.dark-mode .ab-panel,
 body.dark-mode .ab-card { background: #1f2937; border-color: #374151; }

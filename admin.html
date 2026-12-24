@@ -11,8 +11,8 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 
-    <link rel="stylesheet" href="style.css?v=137">
-    <link rel="stylesheet" href="admin.css?v=137">
+    <link rel="stylesheet" href="style.css?v=138">
+    <link rel="stylesheet" href="admin.css?v=138">
 </head>
 <body>
     <div class="admin-container">
@@ -61,6 +61,7 @@
             <button class="tab-btn" data-tab="attendance">출석 관리</button>
             <button class="tab-btn" data-tab="absence">결석 현황</button>
             <button class="tab-btn" data-tab="completion">수료 현황</button>
+            <button class="tab-btn" data-tab="results">기수 결과</button>
             <button class="tab-btn" data-tab="print">출석부 출력</button>
         </nav>
 
@@ -216,6 +217,56 @@
             </section>
         </div>
 
+        <!-- 기수 결과 — 끝난 기수까지, 누가 수료했고 누가 하차했는가.
+             수료 현황이 '지금 기수를 출석으로 계산한 것' 이라면 여기는 '기수가 끝날 때
+             시트 탭에 적힌 결과를 옮겨 둔 것' 이다 (cohort_results). 다시 계산하지 않는다.
+             메모(하차 사유 등)는 없다 — 이 화면이 읽는 것은 공개로 읽히므로
+             메모를 뺀 뷰 v_cohort_results 만 연다 (supabase/cohort_results_public.sql). -->
+        <div class="tab-content" id="resultsTab">
+            <div class="ab-panel">
+                <div class="ab-row">
+                    <div class="ab-field">
+                        <label for="crCohort">기수</label>
+                        <select id="crCohort"></select>
+                    </div>
+                    <div class="ab-field">
+                        <label for="crTeam">조</label>
+                        <select id="crTeam"></select>
+                    </div>
+                    <div class="ab-field">
+                        <label for="crSearch">이름 · 뒤 4자리</label>
+                        <input type="text" id="crSearch" class="ab-input"
+                               placeholder="이름 · 초성 · 뒤 4자리" autocomplete="off">
+                    </div>
+                    <div class="ab-field">
+                        <label for="crSort">정렬</label>
+                        <div class="ab-sort">
+                            <select id="crSort"></select>
+                            <button type="button" id="crDir" class="ab-dir"></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <section class="ab-card">
+                <div class="ab-card-head">
+                    <h3>한눈에</h3>
+                    <span class="ab-badge" id="crBadge"></span>
+                </div>
+                <div class="cp-buckets" id="crBuckets"></div>
+            </section>
+
+            <section class="ab-card">
+                <div class="ab-card-head">
+                    <h3 id="crListTitle">명단</h3>
+                    <span class="ab-badge" id="crListBadge"></span>
+                    <button type="button" class="ab-copy" data-copy="cr">📋 명단 복사</button>
+                </div>
+                <p class="ab-note" id="crNote"></p>
+                <div class="ab-list" id="crList"></div>
+            </section>
+        </div>
+
         <!-- 출석부 출력 (인쇄용) -->
         <div class="tab-content" id="printTab">
             <div class="pr-panel">
@@ -350,7 +401,7 @@
         </div>
     </div>
 
-    <script type="module" src="admin.js?v=137"></script>
+    <script type="module" src="admin.js?v=138"></script>
 </body>
 </html>
 

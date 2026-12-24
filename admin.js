@@ -19,10 +19,10 @@ import {
     ONTRACK_WITHIN,
     subscribe,
     isTutorRole,
-} from './scripts/members-data.js?v=137';
-import { matches as hangulMatches } from './scripts/hangul.js?v=137';
-import { registerServiceWorker } from './scripts/sw-update.js?v=137';
-import { sbPostGas, sbSelect } from './scripts/supabase-config.js?v=137';
+} from './scripts/members-data.js?v=138';
+import { matches as hangulMatches } from './scripts/hangul.js?v=138';
+import { registerServiceWorker } from './scripts/sw-update.js?v=138';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=138';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -30,7 +30,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=137';
+} from './scripts/attendance-matrix.js?v=138';
 
 // 로그인 확인
 if (!sessionStorage.getItem('adminLoggedIn')) {
@@ -203,6 +203,8 @@ tabBtns.forEach(btn => {
         tabContents.forEach(c => c.classList.remove('active'));
         btn.classList.add('active');
         document.getElementById(`${tabName}Tab`).classList.add('active');
+        // 기수 결과는 이 탭을 열 때 처음 가져온다 — 다른 탭만 쓰는 날에는 부를 이유가 없다
+        if (tabName === 'results') openResultsTab();
     });
 });
 
@@ -2309,6 +2311,284 @@ document.getElementById('completionTab')?.addEventListener('click', async (e) =>
 });
 
 // ============================================================================
+// 기수 결과 — 끝난 기수까지, 누가 수료했고 누가 하차했는가
+//
+// 수료 현황은 지금 기수를 출석으로 그때그때 계산한다. 여기는 기수가 끝날 때
+// 시트 탭(수료자 · 출석부 · 하차)에 적힌 결과를 옮겨 둔 cohort_results 를 그대로 보여 준다.
+// 다시 계산하지 않는다 — 명단에서 빠진 뒤 탭에서 고친 칸은 DB 출석에 없어서,
+// 계산하면 탭과 다른 답이 나온다 (3기에서 탭 수료 57명 중 DB 계산 수료는 41명이었다).
+//
+// 읽는 것은 메모를 뺀 뷰 v_cohort_results 다. 관리자 로그인은 아직 접근 제어가 아니라
+// 이 화면이 읽는 것은 곧 공개다 — 하차 사유 · 건강 같은 메모는 표에만 두고 잠가 둔다.
+// 메모를 띄우는 것은 관리자 로그인(인수인계 C) 뒤.
+// ============================================================================
+const CR_BUCKETS = [
+    { key: 'all',    label: '전체',   tone: 'go',   desc: '이 기수 · 조 · 검색어에 맞는 사람 전부입니다.' },
+    { key: '수료',   label: '수료',   tone: 'done', desc: "시트 탭의 '수료' 칸이 O 인 사람입니다." },
+    { key: '미수료', label: '미수료', tone: 'warn', desc: "'수료' 칸이 △(부분) 이거나 X 인 사람입니다." },
+    { key: '하차',   label: '하차',   tone: 'bad',  desc: '하차 탭에 있던 사람입니다.' },
+    { key: '미확인', label: '미확인', tone: 'ask',  desc: '명단에서 빠졌는데 수료자 · 출석부 · 하차 어느 탭에도 없던 사람입니다.' },
+];
+const CR_TONE = Object.fromEntries(CR_BUCKETS.map(b => [b.key, b.tone]));
+
+const CR_SOURCE_LABEL = {
+    '수료자탭': '수료자 탭', '출석부': '출석부 탭', '하차탭': '하차 탭', '없음': '탭에 없음',
+};
+
+// 기수마다 화면에서 알아야 할 빠진 사람. 기록 때 넣지 못한 이유가 DB 에 없어서 여기 적는다
+// (NEXT_TASKS.md '3기 결과' · '2기 결과'). 새 기수를 기록하면서 빠진 사람이 있으면 더한다.
+const CR_COHORT_NOTES = {
+    '2기': "수료자(2기) 탭에서 1기부터 이어 듣고 2기 중에 마친 60명은 DB 에 1기 명단이 없어 빠져 있습니다.",
+    '3기': "조가 '미배정'(4기 후보)인 28명은 3기 결과가 아니라서 넣지 않았습니다.",
+};
+
+const CR_SORTS = [
+    { key: 'cohort', label: '기수' },
+    { key: 'team',   label: '조' },
+    { key: 'name',   label: '이름' },
+];
+const CR_COHORT_ALL = '__all__';
+
+const crCohortSelect = document.getElementById('crCohort');
+const crTeamSelect   = document.getElementById('crTeam');
+const crSearchInput  = document.getElementById('crSearch');
+const crSortSelect   = document.getElementById('crSort');
+const crDirBtn       = document.getElementById('crDir');
+const crBadge        = document.getElementById('crBadge');
+const crBucketsEl    = document.getElementById('crBuckets');
+const crListTitle    = document.getElementById('crListTitle');
+const crListBadge    = document.getElementById('crListBadge');
+const crNote         = document.getElementById('crNote');
+const crListEl       = document.getElementById('crList');
+
+let crRows     = null;           // null = 아직 안 가져옴
+let crLoading  = null;           // 가져오는 중인 Promise (탭을 연달아 눌러도 한 번만)
+let crError    = '';
+let crCohort   = CR_COHORT_ALL;
+let crTeamName = TEAM_ALL;
+let crQuery    = '';
+let crSort     = 'cohort';
+let crDesc     = true;           // 기수는 최근 것부터
+let crBucket   = '수료';          // 이 탭을 여는 이유 — '전에 수료했나'
+let crLastRows = [];             // 명단 복사가 쓴다
+
+// '10기' 가 '2기' 앞에 오지 않게 숫자로 비교한다
+const crText = (x, y) => String(x || '').localeCompare(String(y || ''), 'ko', { numeric: true });
+const crPersonKey = (r) => `${r.name}|${r.phone || ''}`;
+
+async function loadCohortResults(force = false) {
+    if (crRows && !force) return;
+    if (crLoading) return crLoading;
+    crLoading = (async () => {
+        try {
+            // 정렬은 고유 키(기본 키)로 — sbSelectAll 이 나눠 읽을 때 빠지거나 겹치지 않게
+            crRows = await sbSelectAll(
+                'v_cohort_results?select=cohort_id,member_id,name,phone,team,role,outcome,mark,source'
+                + '&order=cohort_id.asc,member_id.asc');
+            crError = '';
+        } catch (e) {
+            console.warn('기수 결과 조회 실패:', e);
+            crError = e?.message || '알 수 없는 오류';
+        } finally {
+            crLoading = null;
+        }
+    })();
+    return crLoading;
+}
+
+async function openResultsTab() {
+    if (!crListEl) return;
+    if (!crRows) {
+        crListEl.innerHTML = '<div class="ab-empty">불러오는 중…</div>';
+        await loadCohortResults();
+    }
+    initResultsTab();
+}
+
+function initResultsTab() {
+    if (!crListEl) return;
+    if (!crRows) {
+        crListEl.innerHTML = `<div class="ab-empty">기수 결과를 불러오지 못했습니다${
+            crError ? ` (${escapeHtml(crError)})` : ''}. 탭을 다시 눌러 주세요.</div>`;
+        return;
+    }
+
+    const cohorts = [...new Set(crRows.map(r => r.cohort_id))].sort((a, b) => crText(b, a));
+    const nOf = (c) => crRows.filter(r => r.cohort_id === c).length;
+    crCohortSelect.innerHTML = `<option value="${CR_COHORT_ALL}">전체 (${crRows.length}명)</option>`
+        + cohorts.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)} (${nOf(c)}명)</option>`).join('');
+    if (crCohort !== CR_COHORT_ALL && !cohorts.includes(crCohort)) crCohort = CR_COHORT_ALL;
+    crCohortSelect.value = crCohort;
+
+    if (crSortSelect && !crSortSelect.options.length) {
+        crSortSelect.innerHTML = CR_SORTS.map(o => `<option value="${o.key}">${o.label}</option>`).join('');
+    }
+    if (crSortSelect) crSortSelect.value = crSort;
+    updateCrDirBtn();
+
+    crFillTeams();
+    renderResults();
+}
+
+// 조 목록은 고른 기수의 것만. 기수마다 조 이름이 달라서 섞으면 엉뚱한 조가 보인다.
+function crFillTeams() {
+    if (!crTeamSelect || !crRows) return;
+    const inCohort = crRows.filter(r => crCohort === CR_COHORT_ALL || r.cohort_id === crCohort);
+    const teams = [...new Set(inCohort.map(r => r.team || '미편성'))].sort(crText);
+    crTeamSelect.innerHTML = `<option value="${TEAM_ALL}">전체 (${teams.length}개 조)</option>`
+        + teams.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+    if (crTeamName !== TEAM_ALL && !teams.includes(crTeamName)) crTeamName = TEAM_ALL;
+    crTeamSelect.value = crTeamName;
+}
+
+function crSorter() {
+    return (a, b) => {
+        let d;
+        if (crSort === 'team')      d = crText(a.team, b.team);
+        else if (crSort === 'name') d = crText(a.name, b.name);
+        else                        d = crText(a.cohort_id, b.cohort_id);
+        if (crDesc) d = -d;
+        // 같은 값이면 기수(최근) → 조 → 이름으로 굳힌다
+        return d || crText(b.cohort_id, a.cohort_id) || crText(a.team, b.team) || crText(a.name, b.name);
+    };
+}
+
+function crMatchesQuery(r) {
+    if (!crQuery) return true;
+    const digits = crQuery.replace(/\D/g, '');
+    if (digits && digits === crQuery.replace(/\s/g, '')) return String(r.phone || '').includes(digits);
+    return hangulMatches(r.name, crQuery);
+}
+
+function crPersonHtml(r, others) {
+    const tone = CR_TONE[r.outcome] || 'go';
+    // 미수료는 △(부분) 인지 X 인지가 다음 기수에 무엇을 들을지를 가른다. 수료는 늘 O 라 안 적는다.
+    const mark = r.outcome === '미수료' && r.mark
+        ? `<span class="cr-mark" title="시트 '수료' 칸">${r.mark === '△' ? '△ 부분' : escapeHtml(r.mark)}</span>` : '';
+    const elsewhere = others.length
+        ? `<span class="cr-other" title="같은 이름 · 뒤 4자리가 다른 기수에도 있습니다">${
+            others.map(o => `${escapeHtml(o.cohort_id)} ${escapeHtml(o.outcome)}`).join(' · ')}</span>` : '';
+    return `
+        <div class="ab-item cp-item cp-${tone}">
+            <span class="cr-cohort">${escapeHtml(r.cohort_id)}</span>
+            <span class="ab-team">${escapeHtml(r.team || '미편성')}</span>
+            <span class="ab-name">${escapeHtml(r.name)}<span class="ab-phone">${escapeHtml(r.phone || '')}</span></span>
+            ${r.role ? `<span class="ab-pastor">${escapeHtml(r.role)}</span>` : ''}
+            <span class="ab-extra">
+                ${elsewhere}
+                <span class="cr-outcome cr-${tone}">${escapeHtml(r.outcome)}</span>
+                ${mark}
+                <span class="cr-src">${escapeHtml(CR_SOURCE_LABEL[r.source] || r.source || '')}</span>
+            </span>
+        </div>`;
+}
+
+function renderResults() {
+    if (!crListEl || !crRows) return;
+
+    const scoped = crRows.filter(r =>
+        (crCohort === CR_COHORT_ALL || r.cohort_id === crCohort)
+        && (crTeamName === TEAM_ALL || (r.team || '미편성') === crTeamName)
+        && crMatchesQuery(r));
+
+    const count = (k) => k === 'all' ? scoped.length : scoped.filter(r => r.outcome === k).length;
+    if (crBadge) {
+        crBadge.textContent = crCohort === CR_COHORT_ALL
+            ? `${[...new Set(crRows.map(r => r.cohort_id))].length}개 기수 · ${scoped.length}명`
+            : `${crCohort} · ${scoped.length}명`;
+    }
+    if (crBucketsEl) {
+        crBucketsEl.innerHTML = CR_BUCKETS.map(b => `
+            <button type="button" class="cp-bucket cp-${b.tone}${crBucket === b.key ? ' on' : ''}"
+                    data-bucket="${escapeHtml(b.key)}" title="${escapeHtml(b.desc)}">
+                <span class="cp-bucket-n">${count(b.key)}</span>
+                <span class="cp-bucket-l">${b.label}</span>
+            </button>`).join('');
+    }
+
+    const list = (crBucket === 'all' ? scoped : scoped.filter(r => r.outcome === crBucket)).sort(crSorter());
+    crLastRows = list;
+
+    // 같은 사람이 다른 기수에도 있으면 그 결과를 줄에 같이 적는다 — '전에 수료했나' 를 바로 본다
+    const byPerson = new Map();
+    for (const r of crRows) {
+        const k = crPersonKey(r);
+        if (!byPerson.has(k)) byPerson.set(k, []);
+        byPerson.get(k).push(r);
+    }
+    const othersOf = (r) => (byPerson.get(crPersonKey(r)) || [])
+        .filter(o => o.cohort_id !== r.cohort_id)
+        .sort((x, y) => crText(x.cohort_id, y.cohort_id));
+
+    const b = CR_BUCKETS.find(x => x.key === crBucket) || CR_BUCKETS[0];
+    if (crListTitle) crListTitle.textContent = b.label;
+    if (crListBadge) crListBadge.textContent = `${list.length}명`;
+    if (crNote) {
+        const notes = Object.entries(CR_COHORT_NOTES)
+            .filter(([c]) => (crCohort === CR_COHORT_ALL || crCohort === c) && crRows.some(r => r.cohort_id === c))
+            .map(([c, t]) => `※ ${c}: ${t}`);
+        crNote.innerHTML = [
+            escapeHtml(b.desc),
+            '기수가 끝날 때 시트 탭에 적힌 결과를 옮겨 둔 것입니다 (출석으로 다시 계산하지 않습니다). '
+            + '하차 사유 같은 메모는 공개로 읽힐 수 있어 여기에 띄우지 않습니다.',
+            ...notes.map(escapeHtml),
+        ].join('<br>');
+    }
+
+    crListEl.innerHTML = list.length
+        ? list.map(r => crPersonHtml(r, othersOf(r))).join('')
+        : '<div class="ab-empty">해당하는 사람이 없습니다.</div>';
+}
+
+function updateCrDirBtn() {
+    if (!crDirBtn) return;
+    crDirBtn.textContent = crDesc ? '↓ 내림차순' : '↑ 오름차순';
+    crDirBtn.title = crDesc ? '큰 값·나중 글자부터' : '작은 값·앞 글자부터';
+}
+
+attachClearButton(crSearchInput);
+crCohortSelect?.addEventListener('change', (e) => { crCohort = e.target.value; crFillTeams(); renderResults(); });
+crTeamSelect?.addEventListener('change', (e) => { crTeamName = e.target.value; renderResults(); });
+crSearchInput?.addEventListener('input', (e) => { crQuery = e.target.value.trim(); renderResults(); });
+crSortSelect?.addEventListener('change', (e) => {
+    crSort = e.target.value;
+    crDesc = (crSort === 'cohort');   // 기수는 최근 것부터, 조 · 이름은 가나다순
+    updateCrDirBtn();
+    renderResults();
+});
+crDirBtn?.addEventListener('click', () => { crDesc = !crDesc; updateCrDirBtn(); renderResults(); });
+crBucketsEl?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.cp-bucket');
+    if (!btn) return;
+    crBucket = btn.dataset.bucket;
+    renderResults();
+});
+
+// 명단 복사 — 다른 탭과 같은 모양. 한 줄에 한 사람.
+document.getElementById('resultsTab')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.ab-copy');
+    if (!btn) return;
+    if (!crLastRows.length) { btn.textContent = '복사할 명단 없음'; }
+    else {
+        const text = crLastRows.map(r => [
+            r.cohort_id,
+            r.team || '',
+            `${r.name}(${r.phone || ''})`,
+            r.outcome + (r.outcome === '미수료' && r.mark ? ` ${r.mark}` : ''),
+        ].filter(Boolean).join(' ')).join('\n');
+        try {
+            await navigator.clipboard.writeText(text);
+            btn.textContent = `✅ ${crLastRows.length}명 복사됨`;
+        } catch {
+            window.prompt('복사할 명단입니다 (Ctrl+C)', text);
+            btn.textContent = '📋 명단 복사';
+            return;
+        }
+    }
+    setTimeout(() => { btn.textContent = '📋 명단 복사'; }, 2000);
+});
+
+// ============================================================================
 // 시트에서 지금 가져오기
 //
 // 명단·편성·위치·과제·김밥은 하루 한 번(정오)만 들어온다.
@@ -2547,6 +2827,8 @@ reloadBtn?.addEventListener('click', async () => {
     reloadBtn.textContent = '불러오는 중…';
     try {
         await refresh();                       // 화면 갱신은 refresh 이벤트가 알아서 한다
+        // 기수 결과는 데이터 계층 밖에서 따로 읽으므로 refresh 이벤트가 닿지 않는다
+        if (crRows) { await loadCohortResults(true); renderResults(); }
         setSyncInfo('최신 데이터로 새로 그렸습니다.', 'ok');
     } catch (err) {
         setSyncInfo('불러오기 실패: ' + (err?.message || '알 수 없는 오류'), 'fail');

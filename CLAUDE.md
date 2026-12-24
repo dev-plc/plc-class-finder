@@ -193,7 +193,10 @@ GAS 웹앱은 `application/json` 을 받으면 preflight 때문에 CORS 로 막�
     **파일이 있다고 잠긴 것이 아니다** — 2026-12-24 에 보니 이 파일이 실행되지 않아 표 전체가 열려 있었다.
     잠금을 말하기 전에 `has_table_privilege('anon','public.members','select')` 로 확인한다 (false 여야 한다)
   - **`cohort_results`(기수 결과 · 하차 사유 메모)는 anon 에 아예 주지 않는다** (`supabase/cohort_results.sql`).
-    Supabase 는 새 표에 anon 권한을 기본으로 주므로, 새 표를 만들면 revoke 를 같이 적는다
+    Supabase 는 새 표에 anon 권한을 기본으로 주므로, 새 표를 만들면 revoke 를 같이 적는다.
+    관리자 화면 '기수 결과' 탭은 **메모를 뺀 뷰 `v_cohort_results`** 를 읽고, 그 뷰는 공개다
+    (`supabase/cohort_results_public.sql`, 2026-12-24 사용자 결정: 하차 구분은 공개 · 메모는 관리자 로그인 뒤).
+    그 뷰에 `note` 를 넣지 않는다
   - **뷰는 만든 사람 권한으로 돌아 표의 잠금을 건너뛴다.** 뷰에 민감한 열을 넣으면 뷰에서 따로
     막아야 한다 (`v_completion_status` 의 `admin_note` 처럼)
   - 이름·뒤 4자리·조·출결은 아직 공개로 읽힌다. 관리자 로그인 · 조회를 서버 함수로 옮기는
