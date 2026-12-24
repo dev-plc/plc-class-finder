@@ -276,13 +276,15 @@
   - 바뀐 것: 정오 동기화가 GAS 시간 트리거로(예약 백업은 14:17 KST) · 제출 시각 `261011` ·
     `20261011` 을 날짜로 읽는다 · 시트 기수 표식이 없으면 관리자 화면에 경고 · 표식도 위 10줄까지 찾는다
 
-- [ ] **안 쓰는 민감 열 닫기 (v129, 2026-11-23)** — 순서가 바뀌면 조회 화면이 죽는다
+- [x] **안 쓰는 민감 열 닫기 (v129, 2026-11-23)** — 순서가 바뀌면 조회 화면이 죽는다
   - 2026-12-24 확인: 그때까지 실행되지 않아 anon 이 members 표 전체(연락처 · 결혼 · 메모)를 읽고 있었다.
     **같은 날 사용자 승인으로 실행함** (사이트 v137). 확인: members 표 전체 읽기 false · 닫힘 = full_phone · gender ·
     marital · telegram_ok · sms_ok · note · updated_at · admin_note · needs_review · created_at ·
     v_completion_status.admin_note 거절. anon 역할로 화면 요청(MEMBER_COLS · 판정 뷰 · GAS 의 id,name,phone)은 그대로 받음.
     쓰기(insert · update · delete)는 원래 9개 표 모두 막혀 있음
-  - **남은 것: 4번 — 조회 · 튜터 · 관리자 화면이 그대로 뜨는지 사람이 한 번 열어 본다** (여기서는 사이트가 DB 에 닿지 못해 못 봄)
+  - 4번도 확인함 (같은 날, 저장소 파일을 localhost 로 띄워 실제 DB 에 공개 키로 붙임 · Playwright):
+    참가자 조회 · 튜터 조회(조원 목록) · 관리자 6개 탭 전부 그려짐, Supabase 요청 79개 전부 200.
+    이 저장소용 작업 환경 'plc-class-finder' 에 DB 주소를 열어 두었다 (다음 세션도 같은 시험을 할 수 있다)
   1. 사이트가 **v129** 인지 시크릿 창에서 확인 (관리자 배지 · 조회 화면)
   2. Supabase SQL 편집기에서 `supabase/lock_member_columns.sql` 실행
   3. 맨 아래 확인 조회: full_phone · gender · marital · note · telegram_ok · sms_ok · admin_note = **닫힘**,
