@@ -179,7 +179,8 @@
 
 ### 지금 사람이 해야 하는 것
 
-- [ ] **과제 자동 반영: 어느 탭에 적나 (시트 프로젝트 homeworkToAttendance v39 · pullAttendance v44, 2026-12-26)** — 붙여넣기만, 재배포 없음
+- [x] **과제 자동 반영: 어느 탭에 적나 (시트 프로젝트 homeworkToAttendance v39 · pullAttendance v44, 2026-12-26)** — 붙여넣기만, 재배포 없음
+  - 붙여넣음 — 사용자 연결 점검: `pullAttendance v44 · homeworkToAttendance v39 · checkHomeworkIds v36 · archiveAttendance v41 ✅` · 연결 정상
   - 경위: 연결 점검 `⚠️ 다시 붙여넣을 파일` → 시트에 저장소에 없던 **v37**(과제를 이름에 '수료자' 가 든 모든 탭에 반영)이
     있었다. 끝난 2기 탭까지 고쳐서 → 사용자: **2기 탭은 고치지 않도록** (v38) · **4기 뒤에도 늦은 과제는 받기** (v39)
   - 규칙: ① 지금 기수 명단('출석부(DB)' · 날짜가 절반 이상 겹치는 수료자 탭)에 있으면 거기에만
