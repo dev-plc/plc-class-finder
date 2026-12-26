@@ -10,8 +10,18 @@
 // ⚠️ 이 파일을 고쳐도 웹앱 재배포는 필요 없다. 트리거가 저장된 코드를 그대로 부른다.
 //    (재배포가 필요한 것은 doGet/doPost 뿐이다)
 //
+// 핵심 변경 (v38):
+//   - 지난 기수의 수료자 탭은 고치지 않는다 (htaLoadRosters_ · htaSameCohort_).
+//     수료자 탭의 날짜 열이 '출석부(DB)' 날짜와 절반 이상 겹칠 때만 고친다 — 동기화의
+//     기수 검사와 같은 기준. 2026-12-26: 출석부(DB) 8/09~12/13 · 수료자(3기) 같음 ·
+//     수료자(2기) 3/15~7/05 (0개 겹침) → 2기 탭은 건너뛴다 (사용자 결정).
+//     탭 이름의 숫자로 가리지 않는 이유: 4기로 바뀌면 3기 탭이 '지난 기수' 가 되는데,
+//     이름으로 정해 두면 그때 또 손으로 고쳐야 한다. 날짜는 출석부(DB)를 4기로 바꾸는 순간 따라간다.
+//   - 지난 기수 탭은 위 12줄만 읽고 넘어간다 (예전엔 과제가 들어올 때마다 탭 전체를 읽었다).
+//   - 미리보기 · 일괄 반영 보고에 '건너뛴 지난 기수 탭' 줄이 나온다.
+//
 // 핵심 변경 (v37):
-//   - '출석부(DB)' 외에 이름에 '수료자'가 포함된 모든 탭에도 자동 반영 (htaGetTargetSheets_).
+//   - '출석부(DB)' 외에 이름에 '수료자'가 포함된 모든 탭에도 자동 반영 (htaGetTargetSheets_ — v38 에서 htaLoadRosters_).
 //     명단에서 빠진 사람(수료자 탭으로 옮겨진 사람)의 과제도 그 탭에서 '과제' 로 바뀐다.
 //     예전에는 사람이 수료자 탭을 손으로 고쳤고, 3기 마감 때 그렇게 고친 칸이 37칸이었다.
 //   - ⚠️ 이 판은 시트에서 먼저 고쳐 쓰고 있던 것을 저장소로 들여왔다 (2026-12-26).
@@ -63,26 +73,14 @@
 //   틀린 쪽으로 쓰면 아무 오류 없이 엉뚱한 사람의 칸이 바뀐다.
 //   열을 하나 끼워 넣는 것만으로 그렇게 된다. 그래서 찾아서 쓴다.
 
-var HTA_VERSION = 37;   // 머리말의 '핵심 변경' 과 같이 올린다
+var HTA_VERSION = 38;   // 머리말의 '핵심 변경' 과 같이 올린다
                         // ⚠️ 올리면 pullAttendance.js 의 PLC_SHEET_EXPECTED 도 같이 올린다
 
 var HTA_STATUS_MAKEUP    = '과제';
 var HTA_TAB_HOMEWORK     = '과제';
 var HTA_TAB_ROSTER       = '출석부(DB)';
-var HTA_TAB_GRADUATE_KEY = '수료자'; // 이름에 이 글자가 포함된 탭도 모두 대상
-
-/** 반영 대상 시트 목록 반환: '출석부(DB)' + 이름에 '수료자'가 포함된 모든 탭 */
-function htaGetTargetSheets_(ss) {
-  var sheets = ss.getSheets();
-  var targets = [];
-  for (var i = 0; i < sheets.length; i++) {
-    var name = sheets[i].getName();
-    if (name === HTA_TAB_ROSTER || name.indexOf(HTA_TAB_GRADUATE_KEY) !== -1) {
-      targets.push(sheets[i]);
-    }
-  }
-  return targets;
-}
+var HTA_TAB_GRADUATE_KEY = '수료자'; // 이름에 이 글자가 든 탭도 대상 — 단 지금 기수의 탭만 (htaSameCohort_)
+var HTA_PEEK_ROWS        = 12;       // 수료자 탭은 이만큼만 먼저 읽어 기수를 가린다 (머리글은 위 10줄 안)
 
 // ============================================================================
 // 아이디 정형화
@@ -320,6 +318,131 @@ function htaTell_(msg) {
 }
 
 // ============================================================================
+// 반영할 탭 고르기 — 출석부(DB) + 지금 기수의 수료자 탭
+// ============================================================================
+//
+// 수료자 탭은 기수마다 하나씩 남는다 (수료자(2기) · 수료자(3기) …). 과제 탭은 기수를 넘어
+// 쌓이고 사람도 기수를 넘어 이어 들으므로, 이름에 '수료자' 만 보고 다 고치면 끝난 기수의
+// 탭이 지금 낸 과제로 계속 바뀐다. 그 기수의 결과는 이미 cohort_results 에 기록돼 있어
+// 탭만 바뀌고 DB 는 따라가지 않는다 — 둘이 어긋난다.
+//
+// 그래서 날짜로 가린다. 출석부(DB) 는 늘 지금 기수다. 수료자 탭의 날짜 열이 그 날짜와
+// 절반 이상 겹치면 지금 기수의 탭이다 (동기화의 기수 검사 plcSheetMatchesCohort_ 와 같은 기준).
+// 날짜는 월/일로 대조하되, 양쪽 다 날짜값이라 연도가 있으면 연도까지 맞아야 한다 —
+// 한 해 뒤 같은 달에 도는 기수가 지난해 탭과 겹치지 않게.
+
+/** 날짜 머리글 → { md: '8/9', y: '2026' 또는 '' } (못 읽으면 null) */
+function htaDateKey_(v, tz) {
+  var y = '', m, d, r;
+  if (v instanceof Date) {
+    if (tz && typeof Utilities !== 'undefined') {
+      var p = Utilities.formatDate(v, tz, 'yyyy/M/d').split('/');
+      y = p[0]; m = +p[1]; d = +p[2];
+    } else {
+      y = String(v.getFullYear()); m = v.getMonth() + 1; d = v.getDate();
+    }
+  } else {
+    var s = String(v || '').trim();
+    if ((r = s.match(/^(\d{4})[.\/\-]\s*(\d{1,2})[.\/\-]\s*(\d{1,2})/))) { y = r[1]; m = +r[2]; d = +r[3]; }
+    else if ((r = s.match(/^(\d{1,2})[\/.\-](\d{1,2})$/))) { m = +r[1]; d = +r[2]; }
+    else return null;
+  }
+  return { md: m + '/' + d, y: y };
+}
+
+/** 머리글 줄의 날짜들 */
+function htaDateKeys_(data, layout, tz) {
+  var out = [];
+  var header = data[layout.headerRow];
+  for (var c = 0; c < header.length; c++) {
+    if (!htaIsDateHeader_(header[c])) continue;
+    var k = htaDateKey_(header[c], tz);
+    if (k) out.push(k);
+  }
+  return out;
+}
+
+/** keys 가 ref(출석부(DB) 날짜)와 절반 이상 겹치는가 → { ok, hit, total } */
+function htaSameCohort_(refKeys, keys) {
+  var ref = {};
+  for (var i = 0; i < refKeys.length; i++) {
+    (ref[refKeys[i].md] = ref[refKeys[i].md] || []).push(refKeys[i].y);
+  }
+  var hit = 0;
+  for (var j = 0; j < keys.length; j++) {
+    var years = ref[keys[j].md];
+    if (!years) continue;
+    for (var t = 0; t < years.length; t++) {
+      if (!years[t] || !keys[j].y || years[t] === keys[j].y) { hit++; break; }
+    }
+  }
+  return { ok: keys.length > 0 && hit * 2 >= keys.length, hit: hit, total: keys.length };
+}
+
+function htaMakeRoster_(sheet, data, layout) {
+  return {
+    sheet: sheet,
+    name: sheet.getName(),
+    data: data,
+    idToRowMap: htaIdRowMap_(data, layout),
+    lectureToColMap: htaLectureColMap_(data, layout),
+    count: 0
+  };
+}
+
+/**
+ * 반영할 탭을 읽는다.
+ *   rosters  — 고칠 탭 (출석부(DB) 가 맨 앞)
+ *   skipped  — 구조('id' 행 · 강의명 행)를 못 읽어 건너뛴 탭
+ *   oldTabs  — 지난 기수라 건너뛴 탭 ('수료자(2기) (날짜 0/19 겹침)')
+ * 출석부(DB) 를 못 읽으면 기수를 가릴 수 없으므로 수료자 탭도 전부 건너뛴다 — 짐작해서 고치지 않는다.
+ */
+function htaLoadRosters_(ss) {
+  var out = { rosters: [], skipped: [], oldTabs: [] };
+  var tz = ss.getSpreadsheetTimeZone ? ss.getSpreadsheetTimeZone() : '';
+  var refKeys = [];
+
+  var main = ss.getSheetByName(HTA_TAB_ROSTER);
+  if (main) {
+    var mData = main.getDataRange().getValues();
+    var mLayout = htaReadRosterLayout_(mData);
+    if (mLayout) {
+      out.rosters.push(htaMakeRoster_(main, mData, mLayout));
+      refKeys = htaDateKeys_(mData, mLayout, tz);
+    } else {
+      out.skipped.push(HTA_TAB_ROSTER);
+    }
+  }
+
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    var sh = sheets[i];
+    var name = sh.getName();
+    if (name === HTA_TAB_ROSTER || name.indexOf(HTA_TAB_GRADUATE_KEY) === -1) continue;
+
+    if (!refKeys.length) {
+      out.skipped.push(name + " ('" + HTA_TAB_ROSTER + "' 날짜를 못 읽어 기수를 못 가림)");
+      continue;
+    }
+    var lastCol = Math.max(sh.getLastColumn(), 1);
+    var peek = sh.getRange(1, 1, Math.max(Math.min(HTA_PEEK_ROWS, sh.getLastRow()), 1), lastCol).getValues();
+    var pLayout = htaReadRosterLayout_(peek);
+    if (!pLayout) { out.skipped.push(name); continue; }
+
+    var same = htaSameCohort_(refKeys, htaDateKeys_(peek, pLayout, tz));
+    if (!same.ok) {
+      out.oldTabs.push(name + ' (날짜 ' + same.hit + '/' + same.total + ' 겹침)');
+      continue;
+    }
+    var data = sh.getDataRange().getValues();
+    var layout = htaReadRosterLayout_(data);
+    if (!layout) { out.skipped.push(name); continue; }
+    out.rosters.push(htaMakeRoster_(sh, data, layout));
+  }
+  return out;
+}
+
+// ============================================================================
 // 트리거
 // ============================================================================
 
@@ -367,10 +490,12 @@ function processAttendance(sheet, row) {
   if (!rawId || !rawLecture || !assignment) return;
   if (!htaIsMakeup_(assignment)) return;
 
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var targetSheets = htaGetTargetSheets_(ss);
-  if (targetSheets.length === 0) {
-    Logger.log("대상 시트('" + HTA_TAB_ROSTER + "' 또는 '" + HTA_TAB_GRADUATE_KEY + "' 포함 탭)가 없습니다.");
+  var loaded = htaLoadRosters_(SpreadsheetApp.getActiveSpreadsheet());
+  for (var k = 0; k < loaded.skipped.length; k++) {
+    Logger.log("건너뛴 탭 (구조를 못 읽음): " + loaded.skipped[k]);
+  }
+  if (!loaded.rosters.length) {
+    Logger.log("고칠 탭이 없습니다 ('" + HTA_TAB_ROSTER + "' 또는 지금 기수의 '" + HTA_TAB_GRADUATE_KEY + "' 탭).");
     return;
   }
 
@@ -378,21 +503,14 @@ function processAttendance(sheet, row) {
   var lecKey = htaLectureKey_(rawLecture);
   var matchedAny = false;
 
-  for (var s = 0; s < targetSheets.length; s++) {
-    var dbSheet = targetSheets[s];
-    var dbData  = dbSheet.getDataRange().getValues();
-    var layout  = htaReadRosterLayout_(dbData);
-    if (!layout) {
-      Logger.log("[" + dbSheet.getName() + "] 구조를 못 읽어 건너뜁니다.");
-      continue;
-    }
-
-    var targetRow = htaIdRowMap_(dbData, layout)[hwId];
-    var targetCol = htaLectureColMap_(dbData, layout)[lecKey];
+  for (var s = 0; s < loaded.rosters.length; s++) {
+    var roster = loaded.rosters[s];
+    var targetRow = roster.idToRowMap[hwId];
+    var targetCol = roster.lectureToColMap[lecKey];
     if (!targetRow || !targetCol) continue;
 
     matchedAny = true;
-    var cell = dbSheet.getRange(targetRow, targetCol);
+    var cell = roster.sheet.getRange(targetRow, targetCol);
     if (htaShouldReplace_(cell.getValue())) {
       cell.setValue(HTA_STATUS_MAKEUP);
     }
@@ -419,11 +537,9 @@ function syncAllAttendance()    { return htaApply_(true); }
 
 function htaApply_(apply) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var submitSheet  = ss.getSheetByName(HTA_TAB_HOMEWORK);
-  var targetSheets = htaGetTargetSheets_(ss);
-
-  if (!submitSheet || targetSheets.length === 0) {
-    return htaTell_('시트를 찾을 수 없습니다. 과제 탭 및 대상 탭 이름을 확인해 주세요.');
+  var submitSheet = ss.getSheetByName(HTA_TAB_HOMEWORK);
+  if (!submitSheet) {
+    return htaTell_("'" + HTA_TAB_HOMEWORK + "' 탭을 찾을 수 없습니다. 탭 이름을 확인해 주세요.");
   }
 
   var submitData = submitSheet.getDataRange().getValues();
@@ -433,30 +549,14 @@ function htaApply_(apply) {
                     '헤더 이름을 확인해 주세요.');
   }
 
-  // 탭마다 구조를 따로 읽는다. 못 읽은 탭은 자리를 짐작하지 않고 건너뛰고 보고에 적는다.
-  var rosters = [];
-  var skippedTabs = [];
-  for (var s = 0; s < targetSheets.length; s++) {
-    var sh = targetSheets[s];
-    var data = sh.getDataRange().getValues();
-    var layout = htaReadRosterLayout_(data);
-    if (!layout) {
-      skippedTabs.push(sh.getName());
-      continue;
-    }
-    rosters.push({
-      sheet: sh,
-      name: sh.getName(),
-      data: data,
-      idToRowMap: htaIdRowMap_(data, layout),
-      lectureToColMap: htaLectureColMap_(data, layout),
-      count: 0
-    });
-  }
-
+  // 탭마다 구조를 따로 읽는다. 못 읽은 탭 · 지난 기수 탭은 건너뛰고 보고에 적는다.
+  var loaded = htaLoadRosters_(ss);
+  var rosters = loaded.rosters;
+  var skippedTabs = loaded.skipped;
   if (rosters.length === 0) {
-    return htaTell_("대상 탭에서 'id' 행이나 강의명 행을 찾지 못했습니다.\n" +
-                    '자리를 짐작하면 남의 출결을 바꿀 수 있어 멈춥니다.');
+    return htaTell_("고칠 탭에서 'id' 행이나 강의명 행을 찾지 못했습니다.\n" +
+                    '자리를 짐작하면 남의 출결을 바꿀 수 있어 멈춥니다.' +
+                    (skippedTabs.length ? '\n\n못 읽은 탭: ' + skippedTabs.join(', ') : ''));
   }
 
   var fromX = 0, unmatched = 0;
@@ -516,6 +616,9 @@ function htaApply_(apply) {
   msg += '\n' + tabSummary;
   msg += '\n\n◎ 는 건드리지 않습니다 (지난 기수 이수 표시).';
 
+  if (loaded.oldTabs.length) {
+    msg += '\n\n지난 기수라 건너뛴 탭: ' + loaded.oldTabs.join(', ');
+  }
   if (skippedTabs.length) {
     msg += '\n\n구조를 못 읽어 건너뛴 탭: ' + skippedTabs.join(', ');
   }
