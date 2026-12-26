@@ -9,6 +9,11 @@
 // 이 파일은 배포가 필요 없다. 메뉴·편집기·트리거 실행은 늘 저장된 최신 코드가 돈다.
 // (배포는 URL 로 부르는 웹 앱에만 필요하다 — 그건 doGet.js 쪽 이야기다)
 //
+// 핵심 변경 (v42):
+//   - 연결 점검이 homeworkToAttendance v37 을 기대한다 (PLC_SHEET_EXPECTED). v37 은 과제를
+//     '수료자' 탭에도 반영하는 판으로, 시트에서 먼저 쓰고 있던 것을 저장소로 들여왔다 (2026-12-26).
+//     코드는 이 한 줄만 바뀌었다.
+//
 // 핵심 변경 (v41):
 //   - 메뉴에 출석부 보관 · 결석자 확인 (새 파일 archiveAttendance.js — 같은 프로젝트에 붙인다).
 //     보기용 시트 지정 (기수마다 한 번) · 출석부 보관 (지금 복사) · 결석자·특이사항 확인 · 필터 해제.
@@ -139,13 +144,13 @@ function pullNormalizeId_(v) {
     .replace(/[^0-9A-Za-z\uAC00-\uD7A3]/g, "");
 }
 
-var PLC_PULL_VERSION = 41;   // 머리말의 '핵심 변경' 과 같이 올린다
+var PLC_PULL_VERSION = 42;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 // 같은 프로젝트의 다른 파일들이 지금 몇 번이어야 하는가.
 // ⚠️ homeworkToAttendance.js 의 HTA_VERSION · checkHomeworkIds.js 의 CHK_VERSION ·
 //    archiveAttendance.js 의 ARC_VERSION 을 올리면 여기 숫자도 같이 올린다.
 //    그래야 연결 점검이 옛 파일을 알아본다.
-var PLC_SHEET_EXPECTED = { homeworkToAttendance: 36, checkHomeworkIds: 36, archiveAttendance: 41 };
+var PLC_SHEET_EXPECTED = { homeworkToAttendance: 37, checkHomeworkIds: 36, archiveAttendance: 41 };
 
 // 시트 프로젝트 네 파일의 버전. 옛 번호이거나 없는 파일이 있으면 그 파일을 다시 붙여넣는다.
 function plcSheetVersions_() {

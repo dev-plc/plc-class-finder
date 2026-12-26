@@ -179,16 +179,19 @@
 
 ### 지금 사람이 해야 하는 것
 
-- [ ] **시트 프로젝트 `homeworkToAttendance` 다시 붙여넣기 (2026-12-26 연결 점검 경고)**
-  - 연결 점검: `⚠️ 다시 붙여넣을 파일: homeworkToAttendance`. 12/06 에는 v36 ✅ 였다 — 그 사이에 이 파일이
-    바뀌었다. 12/24 에 archiveAttendance 를 붙일 때 이 파일에 덮어썼을 수 있다 (archiveAttendance 는 정상으로 뜬다)
-  - 이 파일이 없거나 옛것이면 과제 제출이 출석부 X → '과제' 로 안 바뀌고(onFormSubmit · onEdit),
-    PLC → 과제 아이디 점검도 안 돈다
-  1. 파일 목록에 pullAttendance · homeworkToAttendance · checkHomeworkIds · archiveAttendance 넷이 따로 있는지.
-     homeworkToAttendance 첫 줄이 `// 출석부 보관 · 결석자 확인` 이면 덮인 것 — archiveAttendance 파일이 따로
-     없으면 그 파일 이름을 archiveAttendance 로 바꾸고 homeworkToAttendance 를 새로 만든다
-  2. homeworkToAttendance 를 `scripts/gas/homeworkToAttendance.js` 로 통째로 교체 → 저장 → 연결 점검 ✅
-  3. 놓친 칸: 편집기에서 `plcPreviewAttendance` ▶ (바꾸지 않고 센다) → 0 이 아니면 `syncAllAttendance` ▶
+- [ ] **연결 점검 경고 'homeworkToAttendance' — 시트가 v37 이었다 (시트 프로젝트 pullAttendance v42, 2026-12-26)**
+  - 시트의 homeworkToAttendance 는 저장소에 없던 **v37** — 과제를 '출석부(DB)' 뿐 아니라 이름에 '수료자' 가 든
+    모든 탭에도 반영한다 (`htaGetTargetSheets_`). 저장소에서 쓴 것이 아니라 시트에서 고쳐 쓰고 있던 판이다.
+    연결 점검은 v36 을 기대해서 경고가 떴다. 도우미 함수는 v36 과 같고, 바뀐 것은 반영할 탭 고르기 하나뿐이다
+  - 저장소로 들여왔다 (`scripts/gas/homeworkToAttendance.js` v37 — 코드는 시트와 같고 설명 주석만 살림).
+    `pullAttendance.js` v42 는 기대 번호를 37 로 바꾼 것뿐이다
+  1. 시트 프로젝트의 `pullAttendance` 를 새 `scripts/gas/pullAttendance.js`(v42)로 통째로 교체 → 저장
+     (homeworkToAttendance 는 **건드리지 않는다** — 이미 v37. 12/26 에 처음 보낸 v36 파일은 붙이면 안 된다)
+  2. PLC → 연결 점검 첫 줄 `pullAttendance v42 · homeworkToAttendance v37 · … ✅`
+  3. 확인해 볼 것: 편집기에서 `plcPreviewAttendance` ▶ — 탭마다 바뀔 칸 수가 나온다 (아무것도 바꾸지 않는다).
+     **'수료자(2기)' 도 대상이다** — 끝난 기수의 탭이라, 2기 사람이 지금 낸 과제가 2기 탭의 X 를 '과제' 로 바꾼다.
+     2기 결과는 이미 cohort_results 에 기록돼 있어 그 탭이 나중에 바뀌어도 DB 는 따라가지 않는다.
+     2기 탭은 빼야 하면 `htaGetTargetSheets_` 에서 지난 기수 탭을 거른다 (사용자 결정 기다림)
 
 - [ ] **출석부 매주 보관 · 결석자 확인 메뉴 (시트 프로젝트 v41, 2026-12-24)** — 재배포 없음, 붙여넣기만
   - 2026-12-24 사용자: 붙여넣고 3기 보기용 시트 지정함. **남은 확인: 첫 자동 복사 12/26(토) 밤 9시** —

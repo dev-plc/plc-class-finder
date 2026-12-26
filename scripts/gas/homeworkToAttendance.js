@@ -1,4 +1,4 @@
-// 과제 탭 → 출석부(DB) 자동 반영 (시트에 붙는 스크립트)
+// 과제 탭 → 출석부(DB) 및 수료자 탭 자동 반영 (시트에 붙는 스크립트)
 //
 // 과제+소감문을 낸 사람의 결석(X)을 보충(과제)으로 바꾼다.
 //
@@ -9,6 +9,15 @@
 //
 // ⚠️ 이 파일을 고쳐도 웹앱 재배포는 필요 없다. 트리거가 저장된 코드를 그대로 부른다.
 //    (재배포가 필요한 것은 doGet/doPost 뿐이다)
+//
+// 핵심 변경 (v37):
+//   - '출석부(DB)' 외에 이름에 '수료자'가 포함된 모든 탭에도 자동 반영 (htaGetTargetSheets_).
+//     명단에서 빠진 사람(수료자 탭으로 옮겨진 사람)의 과제도 그 탭에서 '과제' 로 바뀐다.
+//     예전에는 사람이 수료자 탭을 손으로 고쳤고, 3기 마감 때 그렇게 고친 칸이 37칸이었다.
+//   - ⚠️ 이 판은 시트에서 먼저 고쳐 쓰고 있던 것을 저장소로 들여왔다 (2026-12-26).
+//     연결 점검이 v36 을 기대하고 있어 '다시 붙여넣을 파일' 경고가 떴었다.
+//   - DB 로 올라가는 것은 여전히 '출석부(DB)' 탭뿐이다 (pushAttendanceToDb · 동기화).
+//     수료자 탭의 '과제' 는 시트에만 남는다 — 기수 마감 때 cohort_results 를 기록하며 읽는다.
 //
 // 핵심 변경 (v36):
 //   - 버전 상수(HTA_VERSION) — 시트 메뉴 PLC → 연결 점검 첫 줄에 나온다.
@@ -54,11 +63,26 @@
 //   틀린 쪽으로 쓰면 아무 오류 없이 엉뚱한 사람의 칸이 바뀐다.
 //   열을 하나 끼워 넣는 것만으로 그렇게 된다. 그래서 찾아서 쓴다.
 
-var HTA_VERSION = 36;   // 머리말의 '핵심 변경' 과 같이 올린다
+var HTA_VERSION = 37;   // 머리말의 '핵심 변경' 과 같이 올린다
+                        // ⚠️ 올리면 pullAttendance.js 의 PLC_SHEET_EXPECTED 도 같이 올린다
 
-var HTA_STATUS_MAKEUP = '과제';
-var HTA_TAB_HOMEWORK  = '과제';
-var HTA_TAB_ROSTER    = '출석부(DB)';
+var HTA_STATUS_MAKEUP    = '과제';
+var HTA_TAB_HOMEWORK     = '과제';
+var HTA_TAB_ROSTER       = '출석부(DB)';
+var HTA_TAB_GRADUATE_KEY = '수료자'; // 이름에 이 글자가 포함된 탭도 모두 대상
+
+/** 반영 대상 시트 목록 반환: '출석부(DB)' + 이름에 '수료자'가 포함된 모든 탭 */
+function htaGetTargetSheets_(ss) {
+  var sheets = ss.getSheets();
+  var targets = [];
+  for (var i = 0; i < sheets.length; i++) {
+    var name = sheets[i].getName();
+    if (name === HTA_TAB_ROSTER || name.indexOf(HTA_TAB_GRADUATE_KEY) !== -1) {
+      targets.push(sheets[i]);
+    }
+  }
+  return targets;
+}
 
 // ============================================================================
 // 아이디 정형화
@@ -321,10 +345,11 @@ function onFormSubmit(e) {
 }
 
 /**
- * 출석부(DB) 한 칸 업데이트
+ * 출석부(DB) 및 '수료자' 포함 탭 한 칸 업데이트
  *
  * 트리거에서 불리므로 화면에 아무것도 못 띄운다. 못 찾은 것은 로그로 남긴다 —
  * 조용히 지나가면 왜 안 바뀌는지 알아낼 방법이 없다.
+ * 구조를 못 읽은 탭은 자리를 짐작하지 않고 그 탭만 건너뛴다.
  */
 function processAttendance(sheet, row) {
   var hwHeader = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0];
@@ -342,26 +367,39 @@ function processAttendance(sheet, row) {
   if (!rawId || !rawLecture || !assignment) return;
   if (!htaIsMakeup_(assignment)) return;
 
-  var dbSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HTA_TAB_ROSTER);
-  if (!dbSheet) { Logger.log("'" + HTA_TAB_ROSTER + "' 시트가 없습니다."); return; }
-
-  var dbData = dbSheet.getDataRange().getValues();
-  var layout = htaReadRosterLayout_(dbData);
-  if (!layout) {
-    Logger.log("출석부 구조를 못 읽었습니다 ('id' 행 또는 강의명 행). 자리를 짐작하지 않고 멈춥니다.");
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var targetSheets = htaGetTargetSheets_(ss);
+  if (targetSheets.length === 0) {
+    Logger.log("대상 시트('" + HTA_TAB_ROSTER + "' 또는 '" + HTA_TAB_GRADUATE_KEY + "' 포함 탭)가 없습니다.");
     return;
   }
 
-  var targetRow = htaIdRowMap_(dbData, layout)[htaHomeworkId_(rowVals, cols)];
-  var targetCol = htaLectureColMap_(dbData, layout)[htaLectureKey_(rawLecture)];
-  if (!targetRow || !targetCol) {
-    Logger.log("짝을 못 찾음: " + String(rawId).trim() + " · " + htaLectureKey_(rawLecture));
-    return;
+  var hwId   = htaHomeworkId_(rowVals, cols);
+  var lecKey = htaLectureKey_(rawLecture);
+  var matchedAny = false;
+
+  for (var s = 0; s < targetSheets.length; s++) {
+    var dbSheet = targetSheets[s];
+    var dbData  = dbSheet.getDataRange().getValues();
+    var layout  = htaReadRosterLayout_(dbData);
+    if (!layout) {
+      Logger.log("[" + dbSheet.getName() + "] 구조를 못 읽어 건너뜁니다.");
+      continue;
+    }
+
+    var targetRow = htaIdRowMap_(dbData, layout)[hwId];
+    var targetCol = htaLectureColMap_(dbData, layout)[lecKey];
+    if (!targetRow || !targetCol) continue;
+
+    matchedAny = true;
+    var cell = dbSheet.getRange(targetRow, targetCol);
+    if (htaShouldReplace_(cell.getValue())) {
+      cell.setValue(HTA_STATUS_MAKEUP);
+    }
   }
 
-  var cell = dbSheet.getRange(targetRow, targetCol);
-  if (htaShouldReplace_(cell.getValue())) {
-    cell.setValue(HTA_STATUS_MAKEUP);
+  if (!matchedAny) {
+    Logger.log("짝을 못 찾음: " + String(rawId).trim() + " · " + lecKey);
   }
 }
 
@@ -381,30 +419,45 @@ function syncAllAttendance()    { return htaApply_(true); }
 
 function htaApply_(apply) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var submitSheet = ss.getSheetByName(HTA_TAB_HOMEWORK);
-  var dbSheet     = ss.getSheetByName(HTA_TAB_ROSTER);
+  var submitSheet  = ss.getSheetByName(HTA_TAB_HOMEWORK);
+  var targetSheets = htaGetTargetSheets_(ss);
 
-  if (!submitSheet || !dbSheet) {
-    return htaTell_('시트를 찾을 수 없습니다. 탭 이름을 확인해 주세요.');
+  if (!submitSheet || targetSheets.length === 0) {
+    return htaTell_('시트를 찾을 수 없습니다. 과제 탭 및 대상 탭 이름을 확인해 주세요.');
   }
 
   var submitData = submitSheet.getDataRange().getValues();
-  var dbData     = dbSheet.getDataRange().getValues();
-
   var cols = htaFindHomeworkCols_(submitData[0] || []);
   if (cols.id === -1 || cols.lecture === -1 || cols.type === -1) {
     return htaTell_("과제 탭에서 '아이디' · '몇 강' · '어떤 과제' 열을 찾지 못했습니다.\n" +
                     '헤더 이름을 확인해 주세요.');
   }
 
-  var layout = htaReadRosterLayout_(dbData);
-  if (!layout) {
-    return htaTell_("출석부(DB) 에서 'id' 행이나 강의명 행을 찾지 못했습니다.\n" +
-                    '자리를 짐작하면 남의 출결을 바꿀 수 있어 멈춥니다.');
+  // 탭마다 구조를 따로 읽는다. 못 읽은 탭은 자리를 짐작하지 않고 건너뛰고 보고에 적는다.
+  var rosters = [];
+  var skippedTabs = [];
+  for (var s = 0; s < targetSheets.length; s++) {
+    var sh = targetSheets[s];
+    var data = sh.getDataRange().getValues();
+    var layout = htaReadRosterLayout_(data);
+    if (!layout) {
+      skippedTabs.push(sh.getName());
+      continue;
+    }
+    rosters.push({
+      sheet: sh,
+      name: sh.getName(),
+      data: data,
+      idToRowMap: htaIdRowMap_(data, layout),
+      lectureToColMap: htaLectureColMap_(data, layout),
+      count: 0
+    });
   }
 
-  var idToRowMap      = htaIdRowMap_(dbData, layout);
-  var lectureToColMap = htaLectureColMap_(dbData, layout);
+  if (rosters.length === 0) {
+    return htaTell_("대상 탭에서 'id' 행이나 강의명 행을 찾지 못했습니다.\n" +
+                    '자리를 짐작하면 남의 출결을 바꿀 수 있어 멈춥니다.');
+  }
 
   var fromX = 0, unmatched = 0;
   var samples = [];
@@ -418,36 +471,54 @@ function htaApply_(apply) {
     if (!rawId || !rawLecture || !assignment) continue;
     if (!htaIsMakeup_(assignment)) continue;
 
+    var hwId       = htaHomeworkId_(submitData[r], cols);
     var lectureKey = htaLectureKey_(rawLecture);
-    var targetRow = idToRowMap[htaHomeworkId_(submitData[r], cols)];
-    var targetCol = lectureToColMap[lectureKey];
-    if (!targetRow || !targetCol) { unmatched++; continue; }
+    var matchedAny = false;
 
-    // 같은 사람이 같은 주차에 여러 번 낸 경우 한 번만 센다
-    var cellKey = targetRow + ':' + targetCol;
-    if (seen[cellKey]) continue;
-    seen[cellKey] = 1;
+    for (var k = 0; k < rosters.length; k++) {
+      var roster = rosters[k];
+      var targetRow = roster.idToRowMap[hwId];
+      var targetCol = roster.lectureToColMap[lectureKey];
+      if (!targetRow || !targetCol) continue;
 
-    var current = String(dbData[targetRow - 1][targetCol - 1]).trim();
-    if (!htaShouldReplace_(current)) continue;
+      matchedAny = true;
 
-    fromX++;
-    if (samples.length < 10) {
-      samples.push(lectureKey + ' ' + String(rawId).trim() + ' ' + current + '→과제');
+      // 같은 사람이 같은 주차에 여러 번 낸 경우 한 번만 센다 (탭마다 따로)
+      var cellKey = roster.name + ':' + targetRow + ':' + targetCol;
+      if (seen[cellKey]) continue;
+      seen[cellKey] = 1;
+
+      var current = String(roster.data[targetRow - 1][targetCol - 1]).trim();
+      if (!htaShouldReplace_(current)) continue;
+
+      fromX++;
+      roster.count++;
+      if (samples.length < 10) {
+        samples.push('[' + roster.name + '] ' + lectureKey + ' ' + String(rawId).trim() + ' ' + current + '→과제');
+      }
+
+      if (apply) {
+        roster.sheet.getRange(targetRow, targetCol).setValue(HTA_STATUS_MAKEUP);
+        roster.data[targetRow - 1][targetCol - 1] = HTA_STATUS_MAKEUP;
+      }
     }
 
-    if (apply) {
-      dbSheet.getRange(targetRow, targetCol).setValue(HTA_STATUS_MAKEUP);
-      dbData[targetRow - 1][targetCol - 1] = HTA_STATUS_MAKEUP;
-    }
+    if (!matchedAny) unmatched++;
   }
 
-  var total = fromX;
+  var tabSummary = rosters.map(function (ro) {
+    return '  - ' + ro.name + ' : ' + ro.count + '칸';
+  }).join('\n');
+
   var msg = apply
-    ? total + '칸을 과제로 바꿨습니다.'
-    : total + '칸이 바뀝니다. (아무것도 바꾸지 않았습니다)';
-  msg += '\n  결석(X) → 과제 : ' + fromX;
+    ? '총 ' + fromX + '칸을 과제로 바꿨습니다.'
+    : '총 ' + fromX + '칸이 바뀝니다. (아무것도 바꾸지 않았습니다)';
+  msg += '\n' + tabSummary;
   msg += '\n\n◎ 는 건드리지 않습니다 (지난 기수 이수 표시).';
+
+  if (skippedTabs.length) {
+    msg += '\n\n구조를 못 읽어 건너뛴 탭: ' + skippedTabs.join(', ');
+  }
   // 과제 탭은 기수를 넘어 쌓인다. 지난 기수 사람은 지금 출석부에 없으므로
   // 여기 숫자는 늘 크고 기수가 갈수록 늘어난다 — 고장이 아니다.
   // 그 사실을 안 적어 두면 볼 때마다 뭔가 깨진 줄 알게 된다.
@@ -456,7 +527,7 @@ function htaApply_(apply) {
            '대부분 지난 기수 사람입니다 (과제 탭은 기수를 넘어 쌓입니다).';
   }
   if (samples.length) msg += '\n\n예: ' + samples.join(' / ');
-  if (!apply && total > 0) msg += '\n\n이대로 바꾸려면 syncAllAttendance 를 실행하세요.';
+  if (!apply && fromX > 0) msg += '\n\n이대로 바꾸려면 syncAllAttendance 를 실행하세요.';
 
   return htaTell_(msg);
 }
