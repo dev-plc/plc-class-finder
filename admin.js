@@ -19,10 +19,10 @@ import {
     ONTRACK_WITHIN,
     subscribe,
     isTutorRole,
-} from './scripts/members-data.js?v=138';
-import { matches as hangulMatches } from './scripts/hangul.js?v=138';
-import { registerServiceWorker } from './scripts/sw-update.js?v=138';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=138';
+} from './scripts/members-data.js?v=139';
+import { matches as hangulMatches } from './scripts/hangul.js?v=139';
+import { registerServiceWorker } from './scripts/sw-update.js?v=139';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=139';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -30,7 +30,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=138';
+} from './scripts/attendance-matrix.js?v=139';
 
 // 로그인 확인
 if (!sessionStorage.getItem('adminLoggedIn')) {
@@ -205,6 +205,8 @@ tabBtns.forEach(btn => {
         document.getElementById(`${tabName}Tab`).classList.add('active');
         // 기수 결과는 이 탭을 열 때 처음 가져온다 — 다른 탭만 쓰는 날에는 부를 이유가 없다
         if (tabName === 'results') openResultsTab();
+        // 닫혀 있는 동안 그린 출석부는 메모가 칸에 맞는지 잴 수 없었다
+        if (tabName === 'print') { prFitMemos(); renderPrintMemos(); }
     });
 });
 
@@ -1217,8 +1219,10 @@ function prScrollToTeam(value) {
     if (!el) return;
 
     // 조작부가 화면에 붙어 있어(sticky) 그 높이만큼 위를 가린다. 그만큼 덜 내린다.
+    // 좁은 화면에서는 붙지 않으니 뺄 것이 없다 — 메모 패널까지 펼치면 한 화면이 넘게 어긋난다.
     const panel = document.querySelector('.pr-panel');
-    const gap = (panel?.getBoundingClientRect().height || 0) + 12;
+    const covers = panel && getComputedStyle(panel).position === 'sticky';
+    const gap = (covers ? panel.getBoundingClientRect().height : 0) + 12;
     const y = window.scrollY + el.getBoundingClientRect().top - gap;
     window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
 }
@@ -1278,8 +1282,12 @@ function isLastClassOfMonth(sessionDate) {
 //   여유 4mm
 //
 // 특이사항 칸을 여기서 미리 빼 두지 않으면 표가 밀려 두 장이 된다.
+//
+// 특이사항에 찍을 메모가 있으면 그 칸을 키우고 줄을 그만큼 낮춘다 (prNoteHeightMm).
+// 둘을 합친 높이는 그대로라 메모 때문에 종이가 늘지 않는다.
 const PR_NOTE_BOX_MM = 30;
-const PR_PAGE_AVAIL_MM = 273 - 26 - PR_NOTE_BOX_MM - 4;
+const PR_ROW_MIN_MM = 9;
+const PR_PAGE_AVAIL_MM = 273 - 26 - 4;      // 표 + 특이사항 칸
 
 // 집계표는 특이사항 칸이 없으니 그만큼 더 쓴다.
 // 줄이 열댓 개뿐이라 상한을 좀 더 열어 둔다 — 안 그러면 한 장이 휑하다.
@@ -1289,10 +1297,27 @@ function prSummaryRowMm(count) {
     return Math.round(Math.min(24, Math.max(10, fit)) * 10) / 10;
 }
 
-function prRowHeightMm(count) {
-    if (!count) return 9;
-    const fit = PR_PAGE_AVAIL_MM / count;
-    return Math.round(Math.min(22, Math.max(9, fit)) * 10) / 10;
+function prRowHeightMm(count, noteMm = PR_NOTE_BOX_MM) {
+    if (!count) return PR_ROW_MIN_MM;
+    const fit = (PR_PAGE_AVAIL_MM - noteMm) / count;
+    return Math.round(Math.min(22, Math.max(PR_ROW_MIN_MM, fit)) * 10) / 10;
+}
+
+// 특이사항 칸 높이. 찍을 메모가 없으면 30mm 그대로.
+//
+// 메모는 12px 글자로 한 줄 4.8mm, 한 줄에 50자쯤 들어간다고 넉넉히 어림한다.
+// 이름표 6mm 와 손으로 쓸 한 줄 8mm 도 남긴다 — 찍은 글이 칸을 다 먹으면 특이사항을 못 적는다.
+// 다만 그 때문에 장이 늘어날 만큼은 키우지 않는다. 남은 자리로 모자라면 prFitMemos 가 글자를
+// 줄인다. 원래 두 장으로 넘어가는 큰 조(28명)는 둘째 장의 남는 자리를 쓴다.
+function prNoteHeightMm(count, memos) {
+    if (!memos.length) return PR_NOTE_BOX_MM;
+    const lines = memos.reduce((sum, m) => sum + m.text.split('\n')
+        .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 50)), 0), 0);
+    const need = 6 + memos.length + lines * 4.8 + 8;
+    const used = 26 + PR_ROW_MIN_MM * count;                    // 머리 + 줄을 가장 낮췄을 때의 표
+    const pages = Math.ceil((used + PR_NOTE_BOX_MM) / 273);
+    const room = 273 * pages - 12 * (pages - 1) - 4 - used;     // 12: 둘째 장부터 되풀이되는 표 머리글
+    return Math.round(Math.max(PR_NOTE_BOX_MM, Math.min(need, room, 90)) * 10) / 10;
 }
 
 function initPrintTab() {
@@ -1423,6 +1448,345 @@ function prPickBox(key) {
     </label>`;
 }
 
+// ---------------------------------------------------------------------------
+// 종이에 찍어 둘 메모
+//
+// '항목' 의 메모는 손으로 적을 빈 칸이고, 이것은 미리 찍어 나가는 글이다.
+// 주차마다 메모 목록을 둔다. 메모 하나 = 글 · 넣을 곳 · 넣을 조.
+//   place 'note'  — 장 맨 아래 특이사항 칸 (조 전체에 하는 말)
+//   place 'tutor' — 튜터 줄의 메모칸 (튜터에게 하는 말). prTutorIndex 참고
+// 목록에서 고치면 그 메모가 든 조가 한꺼번에 바뀌고, 지우면 한꺼번에 빠진다.
+// 같은 글을 같은 곳에 또 넣으면 새로 만들지 않고 그 메모에 조를 더한다.
+//
+// 이 브라우저(localStorage)에만 남는다. DB 에 두면 anon 키로 누구나 읽는다 —
+// 튜터에게 하는 말에는 사람 이야기가 섞일 수 있다.
+//
+// DGfinder v139 · v140 에서 먼저 만들어 쓰고 있는 것을 옮겼다.
+// ---------------------------------------------------------------------------
+const PR_MEMO_KEY = 'plc_admin_print_memo_v1';
+const PR_MEMO_KEEP = 12;        // 최근 이만큼의 주차만 남긴다
+const PR_MEMO_MAX = 300;        // admin.html 의 maxlength 와 같다
+
+let prMemoStore = {};           // { 'YYYY-MM-DD': [ { id, text, place, teams: [조 이름] } ] }
+let prMemoSel = null;           // 쓰는 칸에서 고른 조 (Set). null = 손대지 않았다 → 전체
+let prMemoEditing = null;       // 고치는 중인 메모 id. null = 새 메모
+
+const prMemoPanel  = document.getElementById('prMemoPanel');
+const prMemoToggle = document.getElementById('prMemoToggle');
+const prMemoList   = document.getElementById('prMemoList');
+const prMemoText   = document.getElementById('prMemoText');
+const prMemoTeamsBox = document.getElementById('prMemoTeams');
+const prMemoAll    = document.getElementById('prMemoAll');
+const prMemoApply  = document.getElementById('prMemoApply');
+const prMemoCancel = document.getElementById('prMemoCancel');
+const prMemoImport = document.getElementById('prMemoImport');
+const prMemoStatus = document.getElementById('prMemoStatus');
+
+const prMemoNewId = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const prMemoSay = (msg) => { if (prMemoStatus) prMemoStatus.textContent = msg; };
+const prMemoDay = (iso) => String(iso).slice(5).replace('-', '/');
+
+function loadPrintMemos() {
+    prMemoStore = {};
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(PR_MEMO_KEY) || 'null'); }
+    catch { /* 깨진 값은 버린다 */ }
+    if (!saved || typeof saved !== 'object') return;
+    for (const [date, list] of Object.entries(saved)) {
+        if (!Array.isArray(list)) continue;
+        prMemoStore[date] = list
+            .filter(m => m && typeof m.text === 'string' && m.text.trim() && Array.isArray(m.teams) && m.teams.length)
+            .map(m => ({
+                id: String(m.id || prMemoNewId()),
+                text: m.text.trim().slice(0, PR_MEMO_MAX),
+                place: m.place === 'tutor' ? 'tutor' : 'note',
+                teams: [...new Set(m.teams.map(String))],
+            }));
+    }
+}
+
+// 저장하지 못하면(용량 · 비공개 창) false. 화면에는 남아 있으니 그 사실만 알린다.
+function savePrintMemos() {
+    const dates = Object.keys(prMemoStore).filter(d => prMemoStore[d].length).sort().slice(-PR_MEMO_KEEP);
+    prMemoStore = Object.fromEntries(dates.map(d => [d, prMemoStore[d]]));
+    try { localStorage.setItem(PR_MEMO_KEY, JSON.stringify(prMemoStore)); return true; }
+    catch { return false; }
+}
+
+loadPrintMemos();
+
+const prMemosNow = () => prMemoStore[prSessionDate] || [];
+
+function prMemoSelected() {
+    const all = getTeams();
+    return prMemoSel ? all.filter(t => prMemoSel.has(t)) : all;
+}
+
+// 튜터 줄 — 튜터, 없으면 서브튜터, 그도 없으면 조장 · 바나바. 아무도 없으면 -1 (특이사항으로 보낸다).
+//
+// 줄은 시트 순서라 서브튜터가 튜터보다 위에 올 수 있다. '튜터' 가 든 첫 줄을 고르면
+// 서브튜터 줄에 들어간다. 그래서 차례대로 따로 찾는다.
+function prTutorIndex(members) {
+    const role = (m) => String(m.role || '').trim();
+    for (const test of [
+        r => r.includes('튜터') && !r.includes('서브'),
+        r => r.includes('튜터'),
+        r => isTutorRole(r),
+    ]) {
+        const i = members.findIndex(m => test(role(m)));
+        if (i >= 0) return i;
+    }
+    return -1;
+}
+
+// 이 조의 메모를 놓일 자리대로 가른다. 갈 자리가 없는 메모는 버리지 않고 특이사항으로 보낸다 —
+// 튜터가 없는 조, 그리고 '메모' 칸을 꺼서 튜터 줄에 적을 자리가 없을 때.
+function prPlaceMemos(team, members, hasMemoCol) {
+    const mine = prMemosNow().filter(m => m.teams.includes(team));
+    const at = hasMemoCol && mine.some(m => m.place === 'tutor') ? prTutorIndex(members) : -1;
+    const onTutor = at >= 0 ? mine.filter(m => m.place === 'tutor') : [];
+    return { at, onTutor, onNote: mine.filter(m => !onTutor.includes(m)) };
+}
+
+// 메모 글 → HTML. 줄 앞 '- ' 는 글머리표, **글자** 는 굵게. 나머지는 적은 그대로 나온다.
+//
+// 줄은 <br> 로 나눈다. CSS(white-space) 하나에 맡기면 옛 스타일이 걸린 화면이나
+// 인쇄에서 한 줄로 이어 붙는다 — DGfinder 에서 실제로 있었던 제보다.
+const PR_MEMO_BULLET = /^(\s*)[-•·*]\s+/;
+function prMemoHtml(text) {
+    return String(text).replace(/\r\n?/g, '\n').split('\n').map(line => {
+        const body = escapeHtml(line.replace(PR_MEMO_BULLET, '')).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+        return PR_MEMO_BULLET.test(line) ? `<span class="pr-memo-li">• ${body}</span>` : body;
+    }).join('<br>');
+}
+
+// 메모를 칸에 맞춘다.
+//
+// 특이사항 칸과 튜터 줄은 높이가 정해져 있다 (A4 한 장에 맞춰 계산한 값). 글이 넘치면
+// 글자를 한 단계씩 줄이고, 가장 작게 해도 넘치면 .pr-memo-over 를 달아 패널에서 알린다.
+//
+// 잘리는지는 **종이 폭으로** 잰다. 휴대폰 미리보기는 종이보다 훨씬 좁아서, 화면 폭으로 재면
+// 멀쩡히 인쇄될 메모를 잘린다고 하고 글자도 필요 없이 작아진다.
+//   forPaper — 인쇄 직전. 글자 크기를 종이에 맞춘 채로 둔다.
+const PR_NOTE_FONTS  = [12, 11, 10, 9, 8];
+const PR_TUTOR_FONTS = [11, 10, 9, 8, 7];
+
+function prFitMemos({ forPaper = false } = {}) {
+    if (!prPreview?.offsetParent) return;       // 탭이 닫혀 있으면 잴 수 없다. 열 때 다시 부른다
+    const fitAll = (mark) => {
+        for (const [boxSel, fonts] of [['.pr-note.has-memo', PR_NOTE_FONTS], ['.pr-memo-box', PR_TUTOR_FONTS]]) {
+            for (const box of prPreview.querySelectorAll(boxSel)) {
+                const fits = fonts.some(px => {
+                    box.style.setProperty('--pr-memo-font', `${px}px`);
+                    return box.scrollHeight <= box.clientHeight + 1;
+                });
+                if (mark) box.classList.toggle('pr-memo-over', !fits);
+            }
+        }
+    };
+    prPreview.classList.add('pr-paper');
+    fitAll(true);
+    prPreview.classList.remove('pr-paper');
+    if (!forPaper) fitAll(false);
+}
+
+function prMemoTeamsLabel(teams) {
+    const all = getTeams();
+    const live = all.filter(t => teams.includes(t));    // 넣은 차례가 아니라 장 차례로
+    if (live.length && live.length === all.length) return `전체 ${live.length}개 조`;
+    return live.length > 4 ? `${live.length}개 조` : (live.join(', ') || '지금 없는 조');
+}
+
+// 가져올 주차 — 이번 주차보다 앞선 가장 가까운 주차
+function prMemoImportFrom() {
+    return Object.keys(prMemoStore).filter(d => d < prSessionDate && prMemoStore[d].length).sort().pop() || null;
+}
+
+function prMemoEndEdit() {
+    prMemoEditing = null;
+    if (prMemoText) prMemoText.value = '';
+}
+
+function renderPrintMemos() {
+    if (!prMemoPanel || !prMemoToggle) return;
+    const now = prMemosNow();
+    const teams = getTeams();
+    const open = !prMemoPanel.hidden;
+
+    prMemoToggle.textContent = open ? '메모 닫기 ▴' : '📝 메모 넣기 ▾';
+    prMemoToggle.setAttribute('aria-expanded', String(open));
+    const withMemo = teams.filter(t => now.some(m => m.teams.includes(t))).length;
+    document.getElementById('prMemoCount').textContent = now.length ? `${now.length}개 · ${withMemo}개 조` : '';
+
+    // 고치던 메모가 사라졌으면(주차를 바꿨다) 새 메모로 돌아간다
+    if (prMemoEditing && !now.some(m => m.id === prMemoEditing)) prMemoEndEdit();
+    if (!open) return;
+
+    prMemoList.innerHTML = now.length ? now.map(m => `
+        <li class="pr-memo-item${m.id === prMemoEditing ? ' editing' : ''}" data-memo="${escapeHtml(m.id)}">
+            <div class="pr-memo-item-text">${prMemoHtml(m.text)}</div>
+            <div class="pr-memo-item-foot">
+                <span class="pr-memo-help">${m.place === 'tutor' ? '튜터 줄' : '특이사항'} · ${escapeHtml(prMemoTeamsLabel(m.teams))}</span>
+                <button type="button" class="pr-sub-btn pr-memo-small" data-memo-act="edit">수정</button>
+                <button type="button" class="pr-sub-btn pr-memo-small" data-memo-act="delete">삭제</button>
+            </div>
+        </li>`).join('')
+        : '<li class="pr-memo-help">아직 없습니다. 글을 쓰고 넣을 조를 고른 뒤 추가하세요.</li>';
+
+    const from = prMemoImportFrom();
+    prMemoImport.hidden = !from;
+    if (from) prMemoImport.textContent = `${prMemoDay(from)} 메모 ${prMemoStore[from].length}개 가져오기`;
+
+    const over = [...new Set([...(prPreview?.querySelectorAll('.pr-memo-over') || [])]
+        .map(el => el.closest('.pr-sheet')?.dataset.page).filter(Boolean))];
+    const warn = document.getElementById('prMemoWarn');
+    warn.hidden = over.length === 0;
+    warn.textContent = over.length
+        ? `⚠️ ${over.join(', ')}: 메모가 칸보다 길어 인쇄할 때 잘립니다. 글을 줄이거나 넣을 곳을 바꾸세요.` : '';
+
+    const editing = !!prMemoEditing;
+    document.getElementById('prMemoEditor').classList.toggle('editing', editing);
+    document.getElementById('prMemoEditorTitle').textContent = editing ? '메모 고치기' : '새 메모';
+    prMemoApply.textContent = editing ? '고친 내용 저장' : '메모 추가';
+    prMemoCancel.hidden = !editing;
+
+    const sel = new Set(prMemoSelected());
+    prMemoTeamsBox.innerHTML = teams.map(t => {
+        const n = now.filter(m => m.teams.includes(t)).length;
+        return `<label class="pr-chip pr-memo-team"><input type="checkbox" autocomplete="off" data-memo-team="${escapeHtml(t)}"${sel.has(t) ? ' checked' : ''}>
+            <span>${escapeHtml(t)}${n ? ` <small title="메모 ${n}개">📝${n > 1 ? n : ''}</small>` : ''}</span></label>`;
+    }).join('');
+    prMemoAll.textContent = sel.size === teams.length ? '전체 해제' : '전체 선택';
+    document.getElementById('prMemoSelCount').textContent = `${sel.size}개 조 선택`;
+}
+
+// 목록이 바뀐 뒤 한 번에: 저장하고, 종이를 다시 그리고, 무엇을 했는지 알린다
+function prMemoCommit(msg) {
+    const saved = savePrintMemos();
+    renderPrintPreview();
+    prMemoSay(msg + (saved ? '' : ' (이 브라우저에 저장하지 못했습니다. 새로고침하면 사라집니다)'));
+}
+
+prMemoToggle?.addEventListener('click', () => {
+    prMemoPanel.hidden = !prMemoPanel.hidden;
+    prMemoSay('');
+    renderPrintMemos();
+    if (!prMemoPanel.hidden) prMemoText?.focus();
+});
+
+prMemoTeamsBox?.addEventListener('change', (e) => {
+    const box = e.target.closest('[data-memo-team]');
+    if (!box) return;
+    // 누를 때마다 다시 그리면 키보드로 고르던 자리를 잃는다. 숫자와 버튼만 맞춘다.
+    prMemoSel = new Set(prMemoSelected());
+    if (box.checked) prMemoSel.add(box.dataset.memoTeam); else prMemoSel.delete(box.dataset.memoTeam);
+    prMemoAll.textContent = prMemoSel.size === getTeams().length ? '전체 해제' : '전체 선택';
+    document.getElementById('prMemoSelCount').textContent = `${prMemoSel.size}개 조 선택`;
+});
+
+prMemoAll?.addEventListener('click', () => {
+    prMemoSel = new Set(prMemoSelected().length === getTeams().length ? [] : getTeams());
+    renderPrintMemos();
+});
+
+prMemoList?.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-memo-act]')?.dataset.memoAct;
+    const memo = act && prMemosNow().find(m => m.id === e.target.closest('[data-memo]').dataset.memo);
+    if (!memo) return;
+
+    if (act === 'edit') {
+        prMemoEditing = memo.id;
+        prMemoSel = new Set(memo.teams);
+        prMemoText.value = memo.text;
+        document.querySelector(`input[name="prMemoPlace"][value="${memo.place}"]`).checked = true;
+        prMemoSay('');
+        renderPrintMemos();
+        prMemoText.focus();
+        return;
+    }
+    const where = prMemoTeamsLabel(memo.teams);
+    if (!confirm(`이 메모를 지웁니다 (${where}).\n\n${memo.text}`)) return;
+    prMemoStore[prSessionDate] = prMemosNow().filter(m => m !== memo);
+    if (prMemoEditing === memo.id) prMemoEndEdit();
+    prMemoCommit(`지웠습니다 (${where}).`);
+});
+
+prMemoCancel?.addEventListener('click', () => {
+    prMemoEndEdit();
+    prMemoSay('');
+    renderPrintMemos();
+});
+
+prMemoApply?.addEventListener('click', () => {
+    const text = prMemoText.value.trim().slice(0, PR_MEMO_MAX);
+    const teams = prMemoSelected();
+    if (!text) { prMemoSay('메모를 먼저 적어 주세요.'); prMemoText.focus(); return; }
+    if (!teams.length) { prMemoSay('넣을 조를 하나 이상 골라 주세요.'); return; }
+    if (!prSessionDate) return;
+
+    const place = document.querySelector('input[name="prMemoPlace"]:checked')?.value === 'tutor' ? 'tutor' : 'note';
+    const list = prMemoStore[prSessionDate] || (prMemoStore[prSessionDate] = []);
+    const editing = list.find(m => m.id === prMemoEditing);
+    const same = list.find(m => m !== editing && m.text === text && m.place === place);
+
+    // 튜터가 없는 조는 특이사항으로 간다. 말하지 않으면 왜 다른 자리에 있는지 알 수 없다.
+    const noTutor = place === 'tutor' ? teams.filter(t => prTutorIndex(getTeamMembers(t)) < 0) : [];
+    const moved = noTutor.length ? ` 튜터가 없는 ${prMemoTeamsLabel(noTutor)}는 특이사항에 넣었습니다.` : '';
+
+    let done;
+    if (same) {
+        // 같은 줄이 둘 생기지 않게 있던 메모에 조를 합친다 (고치다가 같아진 때도)
+        same.teams = [...new Set([...same.teams, ...teams])];
+        if (editing) list.splice(list.indexOf(editing), 1);
+        done = `같은 메모가 있어 합쳤습니다 (${prMemoTeamsLabel(same.teams)}).`;
+    } else if (editing) {
+        // 지금 명단에 없는 조는 건드리지 않는다 — 화면에 안 보이는 것을 말없이 빼지 않는다
+        const gone = editing.teams.filter(t => !getTeams().includes(t));
+        Object.assign(editing, { text, place, teams: [...teams, ...gone] });
+        done = `고쳤습니다 (${prMemoTeamsLabel(teams)}).`;
+    } else {
+        list.push({ id: prMemoNewId(), text, place, teams });
+        done = `넣었습니다 (${prMemoTeamsLabel(teams)}).`;
+    }
+    prMemoEndEdit();
+    prMemoCommit(done + moved);
+});
+
+prMemoImport?.addEventListener('click', () => {
+    const from = prMemoImportFrom();
+    if (!from) return;
+    const list = prMemoStore[prSessionDate] || (prMemoStore[prSessionDate] = []);
+    for (const m of prMemoStore[from]) {
+        const same = list.find(x => x.text === m.text && x.place === m.place);
+        if (same) same.teams = [...new Set([...same.teams, ...m.teams])];
+        else list.push({ ...m, id: prMemoNewId(), teams: [...m.teams] });
+    }
+    prMemoCommit(`${prMemoDay(from)} 메모를 가져왔습니다.`);
+});
+
+// 고른 글자를 굵게 / 고른 줄을 글머리표로 (다시 누르면 뗀다)
+document.querySelectorAll('[data-memo-fmt]').forEach(btn => btn.addEventListener('click', () => {
+    const v = prMemoText.value;
+    let a = prMemoText.selectionStart, b = prMemoText.selectionEnd, put;
+    let selA, selB;
+    if (btn.dataset.memoFmt === 'bold') {
+        const word = v.slice(a, b) || '굵게';
+        put = `**${word}**`;
+        selA = a + 2; selB = selA + word.length;
+    } else {
+        a = v.lastIndexOf('\n', a - 1) + 1;
+        b = v.indexOf('\n', b) === -1 ? v.length : v.indexOf('\n', b);
+        const lines = v.slice(a, b).split('\n');
+        const off = lines.every(l => PR_MEMO_BULLET.test(l));
+        put = lines.map(l => off ? l.replace(PR_MEMO_BULLET, '$1') : (PR_MEMO_BULLET.test(l) ? l : '- ' + l)).join('\n');
+        selA = selB = a + put.length;
+    }
+    if (v.length - (b - a) + put.length > PR_MEMO_MAX) { prMemoSay(`메모는 ${PR_MEMO_MAX}자까지입니다.`); return; }
+    prMemoText.value = v.slice(0, a) + put + v.slice(b);
+    prMemoText.focus();
+    prMemoText.setSelectionRange(selA, selB);
+}));
+
 function renderPrintPreview() {
     if (!prPreview) return;
 
@@ -1430,6 +1794,7 @@ function renderPrintPreview() {
     if (!session) {
         prPreview.innerHTML = '<div class="pr-empty">주차를 고르세요.</div>';
         if (prInfo) prInfo.textContent = '';
+        renderPrintMemos();
         return;
     }
 
@@ -1514,6 +1879,11 @@ function renderPrintPreview() {
             (cols.kimbap ? '<th class="pr-c-mark pr-c-wide pr-c-kbapply">김밥신청</th>' : '') +
             (cols.memo ? `<th class="pr-c-memo">${memoHead}</th>` : '');
 
+        // 미리 찍을 메모. 특이사항에 들어갈 글이 있으면 그 칸을 키우고 줄을 그만큼 낮춘다.
+        const { at: tutorAt, onTutor, onNote } = prPlaceMemos(st.team, members, cols.memo);
+        const noteMm = prNoteHeightMm(members.length, onNote);
+        const printed = (list) => list.map(m => `<div class="pr-memo-print">${prMemoHtml(m.text)}</div>`).join('');
+
         const rows = members.map((m, i) => {
             const id = m.id || (String(m.name || '') + String(m.phone || ''));
             const kb = session.label_norm ? getKimbapDetail(id)[session.label_norm] : null;
@@ -1532,14 +1902,14 @@ function renderPrintPreview() {
                     ${cols.homework ? `<td class="pr-c-mark">${hw ? '✓' : ''}</td>` : ''}
                     ${cols.status ? `<td class="pr-c-mark">${kb?.applied === 1 ? 'O' : ''}</td>` : ''}
                     ${cols.kimbap ? '<td class="pr-c-mark pr-c-wide pr-c-kbapply pr-blank"></td>' : ''}
-                    ${cols.memo ? '<td class="pr-c-memo pr-blank"></td>' : ''}
+                    ${cols.memo ? `<td class="pr-c-memo pr-blank">${i === tutorAt ? `<div class="pr-memo-box">${printed(onTutor)}</div>` : ''}</td>` : ''}
                 </tr>`;
         }).join('');
 
         html += `
             <div class="pr-sheet${prSkip.has(st.team) ? ' pr-skip' : ''}" data-page="${escapeHtml(st.team)}">
                 ${prPickBox(st.team)}
-                <section class="pr-page" style="--pr-row: ${prRowHeightMm(members.length)}mm">
+                <section class="pr-page" style="--pr-row: ${prRowHeightMm(members.length, noteMm)}mm; --pr-note: ${noteMm}mm">
                 <div class="pr-head">
                     <h2>${escapeHtml(st.team)}</h2>
                     <div class="pr-session">${escapeHtml(sessionLabel)}</div>
@@ -1549,8 +1919,8 @@ function renderPrintPreview() {
                     <thead><tr>${head}</tr></thead>
                     <tbody>${rows}</tbody>
                 </table>
-                <div class="pr-note">
-                    <span class="pr-note-label">특이사항</span>
+                <div class="pr-note${onNote.length ? ' has-memo' : ''}">
+                    <span class="pr-note-label">특이사항</span>${printed(onNote)}
                 </div>
                 </section>
             </div>`;
@@ -1563,6 +1933,8 @@ function renderPrintPreview() {
     prRenderPagePicks();
 
     updatePrintInfo();
+    prFitMemos();
+    renderPrintMemos();         // 잘리는 조를 알리려면 맞춘 뒤여야 한다
 }
 
 function updatePrintInfo() {
@@ -1672,6 +2044,8 @@ function prPreparePrint() {
     prPreview.querySelectorAll('.pr-last').forEach(el => el.classList.remove('pr-last'));
     live[live.length - 1].classList.add('pr-last');
 
+    prFitMemos({ forPaper: true });
+
     // 인쇄 대상은 미리보기다. 나머지 화면은 인쇄 CSS 가 숨긴다.
     document.body.classList.add('printing');
     return live.length;
@@ -1691,7 +2065,10 @@ window.addEventListener('beforeprint', () => {
 });
 // 떼는 것은 인쇄가 끝난 뒤에. print() 직후 떼면(setTimeout 0) print() 가 바로
 // 돌아오는 브라우저에서는 인쇄 전에 떨어져 끈 장까지 찍힌다.
-window.addEventListener('afterprint', () => document.body.classList.remove('printing'));
+window.addEventListener('afterprint', () => {
+    document.body.classList.remove('printing');
+    prFitMemos();               // 종이에 맞췄던 글자 크기를 화면에 맞게 되돌린다
+});
 
 
 // ============================================================================

@@ -11,8 +11,8 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 
-    <link rel="stylesheet" href="style.css?v=138">
-    <link rel="stylesheet" href="admin.css?v=138">
+    <link rel="stylesheet" href="style.css?v=139">
+    <link rel="stylesheet" href="admin.css?v=139">
 </head>
 <body>
     <div class="admin-container">
@@ -307,11 +307,61 @@
                         </div>
                     </span>
 
+                    <!-- 위 '메모' 는 손으로 적을 빈 칸을 켜고 끄는 것이고,
+                         여기는 종이에 미리 찍어 둘 글을 쓰는 곳이다. -->
+                    <span class="pr-group">
+                        <button type="button" id="prMemoToggle" class="pr-sub-btn"
+                                aria-expanded="false" aria-controls="prMemoPanel">📝 메모 넣기 ▾</button>
+                        <span class="pr-memo-count" id="prMemoCount"></span>
+                    </span>
+
                     <span class="pr-info" id="prInfo"></span>
 
                     <button type="button" id="prPrintBtn" class="pr-print-btn">🖨️ 인쇄</button>
                 </div>
                 <div class="pr-hint" id="prHint"></div>
+
+                <!-- 메모 하나 = 글 · 넣을 곳 · 넣을 조. 왼쪽 목록에서 고치면 그 메모가 든 조가
+                     한꺼번에 바뀌고, 지우면 한꺼번에 빠진다. 한 조에 여럿 들어갈 수 있다. -->
+                <div class="pr-memo-panel" id="prMemoPanel" hidden>
+                    <div class="pr-memo-side">
+                        <div class="pr-memo-head">
+                            <span class="pr-memo-title">이번 주차 메모</span>
+                            <button type="button" id="prMemoImport" class="pr-sub-btn pr-memo-small" hidden></button>
+                        </div>
+                        <ul class="pr-memo-list" id="prMemoList"></ul>
+                        <div class="pr-memo-warn" id="prMemoWarn" role="status" hidden></div>
+                        <p class="pr-memo-help">이 브라우저에만 저장됩니다. 다른 컴퓨터에서는 보이지 않습니다.</p>
+                    </div>
+
+                    <div class="pr-memo-editor" id="prMemoEditor">
+                        <label class="pr-memo-title" id="prMemoEditorTitle" for="prMemoText">새 메모</label>
+                        <textarea id="prMemoText" rows="3" maxlength="300"
+                                  placeholder="예: 이번 주 김밥 신청을 받아 주세요&#10;- 다음 주 수요일까지"></textarea>
+                        <div class="pr-memo-line">
+                            <button type="button" class="pr-sub-btn pr-memo-small" data-memo-fmt="bold"><b>굵게</b></button>
+                            <button type="button" class="pr-sub-btn pr-memo-small" data-memo-fmt="bullet">• 글머리표</button>
+                            <span class="pr-memo-help">Enter 로 줄을 바꿉니다</span>
+                        </div>
+                        <div class="pr-memo-line">
+                            <span class="pr-row-label">넣을 곳</span>
+                            <label class="pr-chip"><input type="radio" name="prMemoPlace" value="note" checked><span>맨 아래 특이사항</span></label>
+                            <label class="pr-chip"><input type="radio" name="prMemoPlace" value="tutor"><span>튜터 줄 메모칸</span></label>
+                            <span class="pr-memo-help">튜터가 없으면 서브튜터 줄, 둘 다 없으면 특이사항</span>
+                        </div>
+                        <div class="pr-memo-line">
+                            <span class="pr-row-label">넣을 조</span>
+                            <button type="button" id="prMemoAll" class="pr-sub-btn pr-memo-small">전체 해제</button>
+                            <span class="pr-memo-help" id="prMemoSelCount"></span>
+                        </div>
+                        <div class="pr-memo-line" id="prMemoTeams"></div>
+                        <div class="pr-memo-line pr-memo-actions">
+                            <span class="pr-memo-status" id="prMemoStatus" role="status"></span>
+                            <button type="button" id="prMemoCancel" class="pr-sub-btn" hidden>고치기 취소</button>
+                            <button type="button" id="prMemoApply" class="pr-print-btn">메모 추가</button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <div class="pr-preview" id="prPreview"></div>
@@ -401,7 +451,7 @@
         </div>
     </div>
 
-    <script type="module" src="admin.js?v=138"></script>
+    <script type="module" src="admin.js?v=139"></script>
 </body>
 </html>
 
