@@ -19,10 +19,10 @@ import {
     ONTRACK_WITHIN,
     subscribe,
     isTutorRole,
-} from './scripts/members-data.js?v=139';
-import { matches as hangulMatches } from './scripts/hangul.js?v=139';
-import { registerServiceWorker } from './scripts/sw-update.js?v=139';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=139';
+} from './scripts/members-data.js?v=140';
+import { matches as hangulMatches } from './scripts/hangul.js?v=140';
+import { registerServiceWorker } from './scripts/sw-update.js?v=140';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=140';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -30,7 +30,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=139';
+} from './scripts/attendance-matrix.js?v=140';
 
 // 로그인 확인
 if (!sessionStorage.getItem('adminLoggedIn')) {
@@ -476,20 +476,24 @@ memberFilter?.addEventListener('input', (e) => {
 
 // 관리자가 찍는 값은 둘뿐이다.
 //
-// ◎(출석 인정)는 이월 스크립트가 지난 기수 기록에서 뽑거나,
-// 결석했지만 과제·소감문을 내서 대체 인정된 경우다.
-// −(집계 제외)는 커리큘럼상 수업이 없는 주차다. 둘 다 사람이 판단할 값이 아니다.
-// 손으로 찍게 두면 근거 없는 이수 인정이 생기고, 반대로 이미 붙은 ◎ 를
-// 실수로 지우는 일이 난다 — 실제로 이수자 8명이 결석으로 저장된 적이 있다.
+// ◎(지난 기수 이수)는 이월 스크립트가 지난 기수 기록에서 뽑고, −(집계 제외)는 커리큘럼상
+// 수업이 없는 주차다. 둘 다 손으로 새로 찍지 않는다 — 근거 없는 이수 인정이 생긴다.
+// 이미 붙은 ◎ 는 이번에 왔을 때 O 로만 바꿀 수 있고, 결석으로는 바뀌지 않는다 (ATT_CARRY_STATES).
+// 한때 그 구분이 없어 이수자 8명이 결석으로 저장된 적이 있다.
 const ATT_STATES = [
     { value: 'O', label: 'O', title: '출석' },
     { value: 'X', label: 'X', title: '결석' },
 ];
 
+// 지난 기수 이수자(◎)의 줄. 오면 O, 안 오면 ◎ 그대로 — 결석 버튼이 없다 (2026-12-27 사용자)
+const ATT_CARRY_STATES = [
+    { value: 'O', label: 'O', title: '이번에 출석' },
+    { value: '◎', label: '◎', title: '안 왔으면 그대로 — 지난 기수에 이수해 결석이 아닙니다' },
+];
+
 // 보기 전용. 이 값이 들어 있는 줄은 아예 손댈 수 없게 한다.
 // 고쳐야 하면 시트에서 고친다 (출결의 원본은 시트다).
 const ATT_LOCKED = {
-    '◎':   { label: '◎',   title: '지난 기수 이수 이월 — 시트에서만 고칩니다' },
     '과제': { label: '과제', title: '결석 — 과제·소감문 제출. 시트에서만 고칩니다' },
     '-':   { label: '−',   title: '집계 제외 — 시트에서만 고칩니다' },
 };
@@ -497,6 +501,7 @@ const ATT_LOCKED = {
 function isLocked(v) {
     return Object.prototype.hasOwnProperty.call(ATT_LOCKED, normStatus(v));
 }
+const isCarry = (v) => normStatus(v) === '◎';
 const ATT_PREF_KEY = 'plc_admin_att_prefs';
 const TEAM_ALL = '__all__';
 
@@ -651,7 +656,7 @@ function renderAttList() {
         const locked = ATT_LOCKED[cur];
         const buttons = locked
             ? `<span class="att-locked s-${stateClass(cur)}" title="${locked.title}">${locked.label}</span>`
-            : ATT_STATES.map(st => `
+            : (isCarry(attBaseline.get(m._uuid)) ? ATT_CARRY_STATES : ATT_STATES).map(st => `
             <button type="button"
                     class="att-state${cur === st.value ? ' on s-' + stateClass(st.value) : ''}"
                     data-uuid="${m._uuid}" data-status="${st.value}"
@@ -746,16 +751,19 @@ attList?.addEventListener('click', (e) => {
     const btn = e.target.closest('.att-state');
     if (!btn || attSaving) return;
     const uuid = btn.dataset.uuid;
-    if (isLocked(attBaseline.get(uuid))) return;   // ◎·− 은 시트에서만 고친다
-    const next = attDraft.get(uuid) === btn.dataset.status ? '' : btn.dataset.status;
+    const base = attBaseline.get(uuid);
+    if (isLocked(base)) return;                    // 과제·− 은 시트에서만 고친다
+    // 같은 값을 다시 누르면 미기록으로 돌아간다. ◎ 인 사람은 빈칸이 아니라 ◎ 로 돌아간다.
+    const next = attDraft.get(uuid) === btn.dataset.status ? (isCarry(base) ? base : '') : btn.dataset.status;
     attDraft.set(uuid, next);
     renderAttList();
 });
 
 // 이름을 몇 개만 뽑아 보여준다 (확인 창이 길어지지 않게)
-// 일괄 처리가 건드릴 수 있는 사람. ◎·− 인 줄은 제외한다.
+// 일괄 처리가 건드릴 수 있는 사람. 과제·−·◎ 인 줄은 제외한다.
+// ◎ 를 O 로 바꾸는 것은 한 사람씩만 한다 — '전원 출석' 뒤에 안 온 이수자를 되돌리는 것을 잊기 쉽다.
 function editableUuids() {
-    return [...attDraft.keys()].filter(u => !isLocked(attBaseline.get(u)));
+    return [...attDraft.keys()].filter(u => !isLocked(attBaseline.get(u)) && !isCarry(attBaseline.get(u)));
 }
 
 function attNamesOf(uuids, limit = 8) {
@@ -814,17 +822,6 @@ attSaveBtn?.addEventListener('click', async () => {
     const changes = attChanges();
     if (changes.length === 0 || attSaving) return;
 
-    // ◎ 를 X 로 바꾸는 저장은 한 번 더 묻는다.
-    // ◎ 는 지난 기수에 이수해 안 나와도 되는 사람이다. 그 사람이 결석으로 바뀌면
-    // 수료 판정이 틀어지고, 그 주차 과제를 내라는 안내까지 잘못 나간다.
-    // 되돌리려면 손으로 다시 ◎ 를 눌러야 해서, 쓰기 전에 잡는 편이 싸다.
-    const demoted = changes.filter(c =>
-        attBaseline.get(c.memberUuid) === '◎' && c.status === 'X');
-    if (demoted.length && !confirm(
-        `출석 인정(◎) ${demoted.length}명을 결석으로 바꿉니다.\n\n` +
-        `${attNamesOf(demoted.map(c => c.memberUuid))}\n\n` +
-        `이분들은 안 나와도 되는 분입니다. 정말 결석으로 기록할까요?`)) return;
-
     attSaving = true;
     updateAttSummary();
 
@@ -853,7 +850,7 @@ attSaveBtn?.addEventListener('click', async () => {
         attSaveInfo.textContent = [
             `${result.updated}명 저장했습니다`,
             skipped ? `${skipped}명 실패` : '',
-            held.size ? `${held.size}명은 시트에서 먼저 바뀌어 시트 값으로 맞췄습니다` : '',
+            result.heldNote || '',
         ].filter(Boolean).join(' · ');
         attSaveInfo.classList.add('ok');
         setTimeout(() => attSaveInfo.classList.remove('ok'), 2500);

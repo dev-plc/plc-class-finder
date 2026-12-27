@@ -27,8 +27,8 @@ import {
     subscribe,
     isTutorRole,
     MODULE_VERSION,
-} from './scripts/members-data.js?v=139';
-import { registerServiceWorker } from './scripts/sw-update.js?v=139';
+} from './scripts/members-data.js?v=140';
+import { registerServiceWorker } from './scripts/sw-update.js?v=140';
 // 조별 전체 출석표. 관리자 화면과 같은 코드를 쓴다 —
 // 한때 admin.js 가 세션명 정규화를 자기 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -37,7 +37,7 @@ import {
     classifyStatus,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=139';
+} from './scripts/attendance-matrix.js?v=140';
 
 // 어느 버전이 돌고 있는지 한눈에. 캐시가 옛 파일을 내주면 여기서 바로 드러난다.
 // 손으로 적지 않는다 — v62 에 멈춰 있는 걸 v72 에서야 발견했다.
@@ -1030,16 +1030,17 @@ function renderTeamMembers(members, teamName, role) {
             : "border-top: 1px solid #eee;";
         const lunchIcon = (m.lunch && m.lunch.toUpperCase() === 'O') ? '<span style="margin-left:4px;" title="김밥 대상자">🍙</span>' : '';
         const attendanceRaw = attendanceOf(m, sessionKey);
-        const isChecked = (attendanceRaw === 'O' || attendanceRaw === '◎') ? 'checked' : '';
+        const isChecked = attendanceRaw === 'O' ? 'checked' : '';
 
-        // ◎(이월)·과제(대체)·−(집계 제외)는 튜터가 정하는 값이 아니다.
-        // ◎ 는 이월 스크립트가 지난 기수 기록에서 뽑고, 과제 는 제출 기록이 근거이며,
-        // − 는 수업이 없는 주차다. 셋 다 시트에서만 고친다.
-        // 체크를 풀 수 있게 두면 이수자가 결석으로 저장된다 — 실제로 그렇게 사고가 났다.
-        // 보여만 주고 잠근다. 고쳐야 하면 시트에서 고친다.
-        const locked = (attendanceRaw === '◎' || attendanceRaw === '과제' || attendanceRaw === '-');
+        // 과제(대체)·−(집계 제외)는 튜터가 정하는 값이 아니다. 과제 는 제출 기록이 근거이고
+        // − 는 수업이 없는 주차다. 보여만 주고 잠근다. 고쳐야 하면 시트에서 고친다.
+        //
+        // ◎(지난 기수 이수)는 열려 있되 결석이 되지 않는다. 체크하면 O, 안 하면 ◎ 그대로다
+        // (attTargetStatus). 체크 안 된 채로 보여 준다 — 체크해 두면 안 온 사람까지 온 것이 된다.
+        // 한때 체크를 풀면 X 로 저장돼 이수자가 결석이 된 사고가 있었다.
+        const locked = (attendanceRaw === '과제' || attendanceRaw === '-');
         const mark = attendanceRaw === '과제' ? ' <span title="결석 — 과제·소감문 제출. 시트에서만 고칩니다" style="color:#b45309;">과제</span>'
-            : attendanceRaw === '◎' ? ' <span title="지난 기수 이수 이월. 시트에서만 고칩니다" style="color:#7c3aed;">◎</span>'
+            : attendanceRaw === '◎' ? ' <span title="지난 기수에 이수했습니다. 오셨으면 체크하세요 — 안 오셨으면 ◎ 그대로 둡니다" style="color:#7c3aed;">◎ <small>지난 기수 이수</small></span>'
                    : attendanceRaw === '-' ? ' <span title="집계 제외 — 시트에서만 고칩니다" style="color:#888;">−</span>' : '';
 
         return `
@@ -1070,8 +1071,9 @@ function getAttendanceChecks() {
     return Array.from(document.querySelectorAll('#teamMemberList .attendance-check'));
 }
 
-// 체크가 뜻하는 출결 값. 체크=출석, 해제=결석.
-const attTargetStatus = (cb) => (cb.checked ? 'O' : 'X');
+// 체크가 뜻하는 출결 값. 체크=출석, 해제=결석. 지난 기수 이수자(◎)는 해제해도 결석이 아니라 ◎ 그대로다.
+// 저장된 O 를 다시 푸는 경우는 GAS 가 가린다 — 원래 ◎ 였으면 X 를 보내도 ◎ 로 되돌려 준다.
+const attTargetStatus = (cb) => (cb.checked ? 'O' : cb.dataset.initialStatus === '◎' ? '◎' : 'X');
 
 // 저장해야 할 사람들.
 //
@@ -1102,13 +1104,15 @@ function refreshSaveBar() {
 
     const checks = getAttendanceChecks();
     const checkedCount = checks.filter(cb => cb.checked).length;
-    // 수업없음(−)은 결석이 아니다. 잠긴 사람은 세지 않는다.
-    const absentCount = checks.filter(cb => !cb.checked && !cb.dataset.locked).length;
+    // 수업없음(−)은 결석이 아니다. 잠긴 사람과 안 온 이수자(◎)는 결석으로 세지 않는다.
+    const open = checks.filter(cb => !cb.checked && !cb.dataset.locked);
+    const absentCount = open.filter(cb => attTargetStatus(cb) === 'X').length;
+    const carryCount = open.length - absentCount;
     const changes = countAttendanceChanges();
 
     // 저장하면 어떻게 되는지 눌러 보기 전에 보여 준다 —
     // 체크 안 한 사람이 결석으로 들어간다는 걸 알 수 있어야 한다.
-    info.textContent = `출석 ${checkedCount} · 결석 ${absentCount}`
+    info.textContent = `출석 ${checkedCount} · 결석 ${absentCount}` + (carryCount ? ` · ◎ ${carryCount}` : '')
         + (changes ? ` · 저장할 것 ${changes}건` : '');
     btn.disabled = changes === 0;
     btn.textContent = changes === 0 ? '변경 사항 없음' : `출석 반영 (${changes}건)`;
@@ -1133,8 +1137,8 @@ async function saveAttendanceBatch() {
 
     // 값이 달라지는 사람만 보낸다.
     //
-    // 전원을 보내면 ◎(출석 인정)와 −(집계 제외)가 통째로 사라진다.
-    // 그 둘은 아예 잠겨 있어(attendanceEdits 가 걸러 낸다) 여기까지 오지 않는다.
+    // 전원을 보내면 과제와 −(집계 제외)가 통째로 사라진다. 그 둘은 잠겨 있고,
+    // 체크 안 한 ◎ 는 바뀐 것이 아니라 여기까지 오지 않는다 (attendanceEdits 가 걸러 낸다).
     const changed = attendanceEdits();
     if (changed.length === 0) return;
 
@@ -1148,24 +1152,25 @@ async function saveAttendanceBatch() {
     btn.disabled = true;
     btn.textContent = '저장 중…';
 
-    const { success, updated, session, error, heldBack = [] } =
+    const { success, updated, session, error, heldBack = [], heldNote = '' } =
         await updateAttendanceBatch(entries, teamSessionDate || undefined);
 
-    if (success && heldBack.length && currentRenderedTeam) {
-        // 시트에서 먼저 바뀐 사람이 있다 — 그 칸은 데이터 계층이 시트 값으로 바꿔 두었다.
-        // 체크 상태를 그 값으로 다시 그려야 화면과 시트가 맞는다.
+    const fromCarry = changed.some(cb => cb.dataset.initialStatus === '◎');
+    if (success && (heldBack.length || fromCarry) && currentRenderedTeam) {
+        // 시트에서 먼저 바뀌었거나 ◎ 로 남은 사람이 있다 — 그 칸은 데이터 계층이 시트 값으로 바꿔 두었다.
+        // 체크 상태를 그 값으로 다시 그려야 화면과 시트가 맞는다. ◎ → O 도 이름 옆 ◎ 를 떼려면 다시 그린다.
         renderTeamMembers(getTeamMembers(currentRenderedTeam.name),
                           currentRenderedTeam.name, currentRenderedTeam.role);
         const msg = document.getElementById('attendanceSaveInfo');
         if (msg) {
-            msg.textContent = `✅ ${updated ?? 0}건 저장 · ${heldBack.length}명은 시트에서 먼저 바뀌어 시트 값으로 맞췄습니다`;
+            msg.textContent = `✅ ${updated ?? 0}건 저장${heldNote ? ' · ' + heldNote : ''}`;
         }
         return;
     }
 
     if (success) {
         // 저장 성공 → 지금 화면 상태를 새 기준선으로.
-        // 잠긴 사람(◎ · −)은 손대지 않는다 — 그 값은 시트에서만 바뀐다.
+        // 잠긴 사람(과제 · −)은 손대지 않는다 — 그 값은 시트에서만 바뀐다.
         getAttendanceChecks().forEach(cb => {
             if (cb.dataset.locked) return;
             cb.dataset.initialStatus = attTargetStatus(cb);
@@ -1243,7 +1248,9 @@ let currentRenderedTeam = null; // 현재 표시 중인 조 (요약 카드 갱�
 function renderTeamSummary(summaryEl, members) {
     const upper = (v) => String(v || '').trim().toUpperCase();
     const key = currentSessionKey();
-    const presentCount = members.filter(m => ['O','◎'].includes(attendanceOf(m, key))).length;
+    // ◎(지난 기수 이수)는 이번에 온 것이 아니라 따로 센다 — 왔으면 O 로 바뀐다. 아래 저장줄과 같은 셈이다.
+    const presentCount = members.filter(m => attendanceOf(m, key) === 'O').length;
+    const carryCount   = members.filter(m => attendanceOf(m, key) === '◎').length;
     // 아직 안 찍은 사람을 결석으로 세지 않는다. 결석은 X 로 기록된 것만.
     const absentCount  = members.filter(m => attendanceOf(m, key) === 'X').length;
     const kimbapCount  = members.filter(m => upper(m.lunch) === 'O').length;
@@ -1254,7 +1261,7 @@ function renderTeamSummary(summaryEl, members) {
         </div>
         <div class="stat present">
             <div class="stat-value">${presentCount}</div>
-            <div class="stat-label">✅ 출석</div>
+            <div class="stat-label">✅ 출석${carryCount ? ` · ◎ ${carryCount}` : ''}</div>
         </div>
         <div class="stat absent">
             <div class="stat-value">${absentCount}</div>
@@ -1398,7 +1405,7 @@ function initEventListeners() {
                 // ?x=1 처럼 고정값을 쓰면 안 된다 — 그 주소도 곧 캐시된다.
                 // 배포마다 숫자가 바뀌어야 매번 새 주소가 된다.
                 // (아래 ?v= 는 버전 올릴 때 나머지와 함께 자동으로 바뀐다)
-                window.location.href = 'admin.html?v=139';
+                window.location.href = 'admin.html?v=140';
             } else if (errorElement) {
                 errorElement.style.display = 'block';
                 errorElement.textContent = "아이디 또는 비밀번호가 틀렸습니다.";

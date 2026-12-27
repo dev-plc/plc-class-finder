@@ -11,7 +11,7 @@
 // 읽기만 Supabase 에서 바로 한다 (빠르다). 쓰기는 반드시 GAS 를 거친다 —
 // 앱이 DB 를 직접 쓰면 시트와 두 곳에서 쓰는 꼴이 되어 반드시 어긋난다.
 
-import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=139';
+import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=140';
 
 export const MODULE_VERSION = 'members-data v63';
 
@@ -774,11 +774,16 @@ export async function updateAttendanceBatch(entries, sessionDate) {
     // 바로 밀어 두므로 다시 읽어도 같다.
     const heldBack = [...(result?.changed || []), ...(result?.kept || [])];
     const heldIds = new Set();
+    const why = { carry: 0, oldGas: 0, sheet: 0 };
     for (const h of heldBack) {
-      const p = previous.find(x => normalizeSheetId(x.row.name + x.row.phone) === h.id);
-      if (!p) continue;
+      const i = previous.findIndex(x => normalizeSheetId(x.row.name + x.row.phone) === h.id);
+      if (i < 0) continue;
+      const p = previous[i];
       p.row[p.mmdd] = h.current ?? '';
       heldIds.add(p.row._uuid);
+      if (h.current === '◎' && payload[i].status !== 'O') why.carry++;       // 안 온 이수자
+      else if (h.current === '◎' && p.value === '◎') why.oldGas++;           // ◎ → O 를 모르는 GAS (v40 까지)
+      else why.sheet++;
     }
     if (heldIds.size) {
       writeCacheSync();
@@ -797,6 +802,11 @@ export async function updateAttendanceBatch(entries, sessionDate) {
       skipped: result?.skipped ?? [],
       // 시트에서 먼저 바뀌어 저장하지 않은 사람 (uuid). 그 칸은 이미 시트 값으로 바꿔 두었다.
       heldBack: [...heldIds],
+      heldNote: [
+        why.carry  ? `${why.carry}명은 지난 기수 이수자라 ◎ 로 두었습니다` : '',
+        why.oldGas ? `${why.oldGas}명은 ◎ 그대로입니다 — 웹앱(doGet)을 재배포해야 앱에서 O 로 바꿀 수 있습니다` : '',
+        why.sheet  ? `${why.sheet}명은 시트에서 먼저 바뀌어 시트 값으로 맞췄습니다` : '',
+      ].filter(Boolean).join(' · '),
     };
   } catch (err) {
     for (const p of previous) p.row[p.mmdd] = p.value;

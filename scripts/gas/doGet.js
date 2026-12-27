@@ -10,6 +10,13 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v41): 앱에서 ◎ → O 를 받는다
+//   - 지난 기수 이수자(◎)가 이번에 오면 O 로 바꾸고, 안 오면 ◎ 그대로 둔다 (2026-12-27 사용자).
+//     앱이 ◎ 를 보고(seen) O 를 보내면 쓴다. X 나 빈칸을 보내면 예전처럼 ◎ 를 지킨다.
+//   - 그때 칸에 '이월 ◎' 메모를 남긴다. 나중에 앱에서 그 O 를 X 나 빈칸으로 고치면 결석이 아니라
+//     ◎ 로 되돌린다 (kept 에 restored: true). 메모가 없으면 O 만 보고는 이수자였는지 알 수 없다.
+//   - 과제 · - 는 그대로 시트에서만 고친다.
+//
 // 핵심 변경 (v40): 토큰 검사를 try 안으로
 //   - 토큰 검사(스크립트 속성 읽기)가 try 앞에 있어서, 그 서비스가 잠깐 안 될 때 JSON 대신
 //     Google HTML 오류 페이지가 나갔다 (2026-12-18 12:54, 0.85초 만에 '실패'). 이제 메시지가
@@ -171,7 +178,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 40;   // + 토큰 검사를 try 안으로 (v39: 응답에 단계별 시간)
+var PLC_GAS_VERSION = 41;   // + 앱에서 ◎ → O (v40: 토큰 검사를 try 안으로)
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -281,8 +288,21 @@ var PLC_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdX
 // DB(set_attendance_batch)가 받는 값과 같아야 한다.
 var PLC_ALLOWED_STATUS = { "O": 1, "X": 1, "\u25ce": 1, "\uacfc\uc81c": 1, "-": 1, "": 1 };
 
-// 앱이 덮을 수 없는 시트 값 — ◎ · 과제 · - (시트에서만 고친다). U+2212 '−' 도 같은 뜻으로 본다.
+// 앱이 덮을 수 없는 시트 값 — ◎ · 과제 · -. U+2212 '−' 도 같은 뜻으로 본다.
+// 하나만 예외다: ◎ 인 사람이 이번에 왔으면 O 로 바꾼다 (doPost, v41).
 var PLC_LOCKED_STATUS = { "\u25ce": 1, "\uacfc\uc81c": 1, "-": 1, "\u2212": 1 };
+
+var PLC_CARRY = "\u25ce";
+// 앱이 ◎ 를 O 로 바꾼 칸에 남기는 메모. 앞의 '이월 ◎' 로 알아본다 — 지우면 되돌릴 근거가 사라진다.
+var PLC_CARRY_MARK = "이월 ◎";
+var PLC_CARRY_NOTE = PLC_CARRY_MARK + " — 이번에 출석해 앱에서 O 로 바꿨습니다. 앱에서 결석으로 고치면 ◎ 로 돌아갑니다.";
+
+// 칸에 이미 있던 다른 메모는 그대로 두고 우리 줄만 넣고 뺀다
+function plcCarryNote_(note, on) {
+  var lines = String(note || "").split("\n").filter(function (l) { return l && l.indexOf(PLC_CARRY_MARK) !== 0; });
+  if (on) lines.push(PLC_CARRY_NOTE);
+  return lines.join("\n");
+}
 
 function plcSbHeaders_() {
   return {
@@ -680,7 +700,9 @@ function doPost(e) {
     var updated = 0;
     var notFound = [];
     var wrote = [];       // DB 로 넘길 목록
-    var kept = [];        // 시트의 ◎ · 과제 · - 라 두었다 [{ id, current }]
+    var kept = [];        // 시트의 ◎ · 과제 · - 라 두었다 [{ id, current, restored? }]
+    var carryNotes = [];  // ◎ ↔ O 로 바뀌어 메모를 고칠 칸 [{ row, on }]
+    var colNotes = null;  // 그 주차 열의 메모 — O 를 거두는 저장이 있을 때만 읽는다
     var changed = [];     // 앱이 본 값과 시트가 달라 두었다 [{ id, current }]
     for (var j = 0; j < entries.length; j++) {
       var en = entries[j] || {};
@@ -692,10 +714,14 @@ function doPost(e) {
       var current = cell instanceof Date ? Utilities.formatDate(cell, tz, "yyyy-MM-dd")
                                          : String(cell == null ? "" : cell).trim().toUpperCase();
 
-      // ◎ · 과제 · - 는 시트에서만 고친다. 앱 화면에서도 잠겨 있지만, 앱은 최대
+      // ◎ 인 사람이 왔다 — O 로 바꾼다 (v41). 앱이 ◎ 를 보고 누른 것일 때만이다.
+      // 화면에 다른 값이 떠 있었다면 이수자인 줄 모르고 누른 것이라, 아래에서 지키고 돌려준다.
+      var came = current === PLC_CARRY && en.status === "O" && String(en.seen == null ? "" : en.seen).trim() === PLC_CARRY;
+
+      // ◎ · 과제 · - 는 앱이 덮지 않는다. 앱 화면에서도 막지만, 앱은 최대
       // 10분 늦은 DB 를 보므로 방금 시트에 적힌 ◎ 를 모를 수 있다. 실제로 그렇게
       // 이수자가 결석으로 저장된 일이 있었다. 여기서 한 번 더 막는다.
-      if (PLC_LOCKED_STATUS.hasOwnProperty(current) && current !== en.status) {
+      if (!came && PLC_LOCKED_STATUS.hasOwnProperty(current) && current !== en.status) {
         kept.push({ id: targetId, current: current });
         continue;
       }
@@ -711,13 +737,29 @@ function doPost(e) {
         }
       }
 
+      // 앱이 ◎ 에서 바꾼 O 를 거둔다 (잘못 눌렀다 · 결석이었다) — 결석이 아니라 ◎ 로 되돌린다 (v41)
+      if (current === "O" && en.status !== "O") {
+        if (!colNotes) colNotes = sheet.getRange(headerRow + 1, attendanceCol, rowCount, 1).getNotes();
+        if (String(colNotes[rowNum - (headerRow + 1)][0]).indexOf(PLC_CARRY_MARK) !== -1) {
+          colValues[rowNum - (headerRow + 1)][0] = PLC_CARRY;
+          carryNotes.push({ row: rowNum, on: false });
+          kept.push({ id: targetId, current: PLC_CARRY, restored: true });
+          continue;
+        }
+      }
+
+      if (came) carryNotes.push({ row: rowNum, on: true });
       colValues[rowNum - (headerRow + 1)][0] = en.status;
       wrote.push({ id: targetId, status: en.status });
       updated++;
     }
 
-    if (updated > 0) {
+    if (updated > 0 || carryNotes.length > 0) {
       sheet.getRange(headerRow + 1, attendanceCol, rowCount, 1).setValues(colValues);
+      carryNotes.forEach(function (x) {
+        var noteCell = sheet.getRange(x.row, attendanceCol);
+        noteCell.setNote(plcCarryNote_(noteCell.getNote(), x.on));
+      });
     }
 
     // ── 2) DB 에 밀어넣는다 (사본). 실패해도 저장 자체는 성공이다.
@@ -764,7 +806,7 @@ function doPost(e) {
       message: updated > 0
         ? (sessionKey + " 출석 " + updated + "건 저장" + (dbError ? " (DB 반영은 잠시 뒤)" : ""))
         : (kept.length || changed.length)
-          ? "시트에서 먼저 바뀐 칸이라 그대로 두었습니다."
+          ? "시트의 값(◎ 등)을 그대로 두었습니다."
           : "일치하는 ID가 없습니다."
     }));
   } catch (err) {
