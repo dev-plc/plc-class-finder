@@ -142,8 +142,9 @@ GAS 의 `doPost` 를 고치면 **웹앱을 재배포**해야 한다
   (`data.live.json` 등은 `.gitignore` 에 있다).
   `service_role` 키는 GitHub Secrets 에만 둔다.
   `anon` 키는 공개돼도 안전하다 — RLS 가 막고, 쓰기는 RPC 로만 된다
-- **관리자 로그인은 접근 제어가 아니다.** 아이디·비밀번호가 `script.js` 에
-  그대로 있고 그 파일은 공개돼 있다. 화면을 나누는 칸막이일 뿐이다
+- **관리자 로그인은 Supabase 계정이다** (Authentication → Users). 누가 관리자인지는 DB 의 `is_admin()` 이 정한다
+  (`supabase/admin_auth.sql`). 다만 화면이 읽는 자료는 아직 공개 키로 읽히므로, 로그인이 막아 주는 것은
+  `is_admin()` 을 보는 함수 · 정책 · GAS 뿐이다
 - 앞단 CDN 이 HTML 을 오래 붙들면 배포가 반영되지 않는다.
   호스팅 쪽 요청 문구는 `HOSTING_REQUEST.md`
 

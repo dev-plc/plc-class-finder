@@ -4,7 +4,7 @@
 // 관리자인지는 DB 의 is_admin() 이 정한다 (supabase/admin_auth.sql). 무엇을 막으려면 서버 쪽이 그것을 봐야 한다.
 //
 // 계정 · 비밀번호는 Supabase 대시보드(Authentication → Users)에만 있다. 코드 · 문서 · 채팅에 적지 않는다.
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js?v=144';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js?v=145';
 
 const AUTH = `${SUPABASE_URL}/auth/v1`;
 const SESSION_KEY = 'plc_admin_session_v1';     // sessionStorage — 탭을 닫으면 로그아웃
@@ -16,6 +16,18 @@ const post = (url, body, token) => fetch(url, {
     headers: { apikey: SUPABASE_ANON_KEY, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body),
 });
+
+function read() {
+    try { const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); return s?.access_token ? s : null; } catch { return null; }
+}
+
+function keep(t) {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+        access_token: t.access_token,
+        refresh_token: t.refresh_token || '',
+        expires_at_ms: Date.now() + (t.expires_in || 3600) * 1000,
+    }));
+}
 
 /** @returns {Promise<{ success: boolean, message?: string }>} message 는 화면에 그대로 보여도 되는 문구다 */
 export async function adminSignIn(id, password) {
@@ -34,11 +46,7 @@ export async function adminSignIn(id, password) {
             revoke(t.access_token);
             return fail(admin === false ? '관리자 권한이 없는 계정입니다.' : '관리자인지 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
         }
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify({
-            access_token: t.access_token,
-            refresh_token: t.refresh_token || '',
-            expires_at_ms: Date.now() + (t.expires_in || 3600) * 1000,
-        }));
+        keep(t);
         return { success: true };
     } catch {
         return fail('로그인 서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
@@ -53,8 +61,41 @@ function revoke(token) {
 }
 
 export function adminSignOut() {
-    let token = '';
-    try { token = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null')?.access_token || ''; } catch { /* 깨진 값은 지우면 된다 */ }
+    const token = read()?.access_token;
     sessionStorage.removeItem(SESSION_KEY);
     if (token) revoke(token);
+}
+
+/** 로그인해 둔 것이 있어 보이는가. 맞는 토큰인지는 모른다 — 그것은 verifyAdmin 이 서버에 묻는다. */
+export const hasAdminSession = () => !!read();
+
+let refreshing = null;   // 새로 받는 표(refresh_token)는 한 번만 쓸 수 있다 — 동시에 두 번 부르지 않는다
+
+/** 지금 쓸 수 있는 관리자 토큰. 토큰은 한 시간짜리라 끝나 가면 새로 받는다. 없거나 못 받으면 null. */
+export async function getAdminToken() {
+    const s = read();
+    if (!s) return null;
+    if (s.expires_at_ms - Date.now() > 60 * 1000) return s.access_token;
+    refreshing ||= (async () => {
+        try {
+            const res = await post(`${AUTH}/token?grant_type=refresh_token`, { refresh_token: s.refresh_token });
+            if (res.ok) { const t = await res.json(); keep(t); return t.access_token; }
+            if (res.status < 500 && res.status !== 429) sessionStorage.removeItem(SESSION_KEY);   // 끝난 로그인
+        } catch { /* 연결 실패 — 로그인은 지우지 않는다 */ } finally { refreshing = null; }
+        return null;
+    })();
+    return refreshing;
+}
+
+/** @returns {Promise<'ok' | 'denied' | 'unknown'>} denied = 서버가 아니라고 했다 · unknown = 물어보지 못했다 */
+export async function verifyAdmin() {
+    const token = await getAdminToken();
+    if (!token) return hasAdminSession() ? 'unknown' : 'denied';
+    try {
+        const res = await post(`${SUPABASE_URL}/rest/v1/rpc/is_admin`, {}, token);
+        const said = res.ok ? await res.json() : [401, 403].includes(res.status) ? false : null;
+        if (said !== false) return said === true ? 'ok' : 'unknown';
+    } catch { return 'unknown'; }
+    sessionStorage.removeItem(SESSION_KEY);
+    return 'denied';
 }

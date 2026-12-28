@@ -1,5 +1,5 @@
 // 데이터 계층 (Phase A: GAS, Phase C: Supabase 예정)
-import { adminSignIn } from './scripts/admin-auth.js?v=144';
+import { adminSignIn } from './scripts/admin-auth.js?v=145';
 import {
     ensureLoaded,
     refresh,
@@ -31,9 +31,9 @@ import {
     getOnsite,
     getHostTeams,
     MODULE_VERSION,
-} from './scripts/members-data.js?v=144';
-import { registerServiceWorker } from './scripts/sw-update.js?v=144';
-import { createOnsiteGuests } from './scripts/onsite.js?v=144';
+} from './scripts/members-data.js?v=145';
+import { registerServiceWorker } from './scripts/sw-update.js?v=145';
+import { createOnsiteGuests } from './scripts/onsite.js?v=145';
 // 조별 전체 출석표. 관리자 화면과 같은 코드를 쓴다 —
 // 한때 admin.js 가 세션명 정규화를 자기 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -42,7 +42,7 @@ import {
     classifyStatus,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=144';
+} from './scripts/attendance-matrix.js?v=145';
 
 // 어느 버전이 돌고 있는지 한눈에. 캐시가 옛 파일을 내주면 여기서 바로 드러난다.
 // 손으로 적지 않는다 — v62 에 멈춰 있는 걸 v72 에서야 발견했다.
@@ -1422,17 +1422,14 @@ function initEventListeners() {
             const errorElement = document.getElementById('adminLoginError');
             if (errorElement) errorElement.style.display = 'none';   // 다시 시도하면 옛 오류를 지운다
 
-            // 옛 로그인. Supabase 계정으로 들어가지는 것을 확인하면 이 줄을 없앤다 (NEXT_TASKS 'C').
-            const old = id === 'plc' && pw === 'plc1234';
             const btn = elements.adminForm.querySelector('.admin-login-btn');
             btn.disabled = true;
-            const { success, message } = old ? { success: true } : await adminSignIn(id, pw);
+            const { success, message } = await adminSignIn(id, pw);
             btn.disabled = false;
 
             if (success) {
                 // 성공은 알리지 않는다. 화면이 넘어가는 것이 곧 성공이다 —
                 // 확인 버튼을 한 번 더 누르게 할 이유가 없다.
-                sessionStorage.setItem('adminLoggedIn', 'true');
                 // 버전을 달고 넘어간다.
                 //
                 // 앞단 CDN 이 /admin.html 을 오래 붙들고 있어서, 배포는 됐는데
@@ -1442,7 +1439,7 @@ function initEventListeners() {
                 // ?x=1 처럼 고정값을 쓰면 안 된다 — 그 주소도 곧 캐시된다.
                 // 배포마다 숫자가 바뀌어야 매번 새 주소가 된다.
                 // (아래 ?v= 는 버전 올릴 때 나머지와 함께 자동으로 바뀐다)
-                window.location.href = 'admin.html?v=144';
+                window.location.href = 'admin.html?v=145';
             } else if (errorElement) {
                 errorElement.style.display = 'block';
                 errorElement.textContent = message;

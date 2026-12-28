@@ -233,7 +233,7 @@ GAS 웹앱은 `application/json` 을 받으면 preflight 때문에 CORS 로 막�
     막아야 한다 (`v_completion_status` 의 `admin_note` 처럼)
   - 이름·뒤 4자리·조·출결은 아직 공개로 읽힌다. 관리자 로그인 · 조회를 서버 함수로 옮기는
     단계(인수인계 C · D)에서 닫는다
-  - **관리자인지는 DB 의 `is_admin()` 한 곳이 정한다** (`supabase/admin_auth.sql`, v144). 계정의 `app_metadata.plc_admin`
+  - **관리자인지는 DB 의 `is_admin()` 한 곳이 정한다** (`supabase/admin_auth.sql`, v145). 계정의 `app_metadata.plc_admin`
     을 보고, 사용자가 바꿀 수 있는 `user_metadata` 는 보지 않는다. 화면의 로그인(`scripts/admin-auth.js`)은 토큰을
     받아 올 뿐 아무것도 막지 않는다 — 막으려면 함수 · 정책 · GAS 가 이것을 봐야 한다. 누가 관리자인지는 저장소에 적지 않는다
   - `set_attendance_batch` 도 anon 이 부를 수 있다 (GAS 가 anon 키로 부른다). DB 사본이라
