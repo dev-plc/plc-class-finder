@@ -1,5 +1,5 @@
 // 데이터 계층. 백엔드(Supabase)는 이 모듈 안에만 있다.
-import { adminDb, adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=151';
+import { adminDb, adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=152';
 import {
     ensureLoaded,
     getMembers,
@@ -22,12 +22,12 @@ import {
     isTutorRole,
     getOnsite,
     getOnsiteGuests,
-} from './scripts/members-data.js?v=151';
-import { matches as hangulMatches } from './scripts/hangul.js?v=151';
-import { registerServiceWorker } from './scripts/sw-update.js?v=151';
-import { createOnsiteAdmin } from './scripts/onsite.js?v=151';
-import { createKimbapAdmin } from './scripts/kimbap.js?v=151';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=151';
+} from './scripts/members-data.js?v=152';
+import { matches as hangulMatches } from './scripts/hangul.js?v=152';
+import { registerServiceWorker } from './scripts/sw-update.js?v=152';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=152';
+import { createKimbapAdmin } from './scripts/kimbap.js?v=152';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=152';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -35,7 +35,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=151';
+} from './scripts/attendance-matrix.js?v=152';
 
 // 로그인 확인. 세션이 없으면 바로 내보내고, 있으면 아직 관리자인지 서버에 묻는다.
 // 연결이 안 돼 모를 때(unknown)는 내보내지 않는다 — 잠깐 끊긴 것으로 작업을 잃게 하지 않는다.
@@ -3187,7 +3187,7 @@ const SYNC_WARNING_TEXT = {
     'gas-slow': '⚠️ 시트(GAS) 응답이 느립니다 — 더 느려지면 동기화가 실패합니다.'
         + ' Actions 의 동기화 로그 \'GAS 단계별\' 줄에서 가장 긴 단계의 탭을 확인해 주세요.',
     'onsite': "⚠️ '온라인현장' 탭을 읽지 못했습니다 — 첫 줄 머리글(ID · 온라인조 · 현장조)을 확인해 주세요.",
-    'kimbap:empty': "⚠️ '김밥' 탭에 신청이 하나도 없어 DB 의 김밥 기록을 그대로 두었습니다 — 탭을 비운 것이 아니면 수식을 확인해 주세요.",
+    'kimbap:empty': "⚠️ '김밥' 탭의 신청이 크게 줄어 DB 의 김밥 기록을 그대로 두었습니다 — 탭을 비운 것이 아니면 수식을 확인해 주세요.",
     'kimbap:no-sheet': "⚠️ '김밥' 탭을 찾지 못해 김밥 신청이 갱신되지 않습니다.",
     'kimbap:no-header': "⚠️ '김밥' 탭 위 10줄 안에 'ID' 머리글이 없어 김밥 신청이 갱신되지 않습니다.",
 };

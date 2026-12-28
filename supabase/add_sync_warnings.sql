@@ -5,7 +5,7 @@
 --   cohort-check:dates|labels|roster   기수 검사로 동기화를 멈췄다 (시트가 그 기수의 DB 와 크게 어긋남)
 --   noon-trigger        GAS 가 정오 동기화 트리거를 만들지 못했다
 --   (no-cohort-hint     옛 '시트 기수 표식 없음'. 2026-12 에 표식을 없애 더 나오지 않는다)
---   kimbap:empty        '김밥' 탭에 신청이 하나도 없는데 DB 에는 있다 (넣지 않고 둔다)
+--   kimbap:empty        '김밥' 탭의 신청이 없거나 DB 의 절반도 안 된다 (넣지 않고 둔다 · 끝난 기수면 알리지 않는다)
 --   kimbap:no-sheet     '김밥' 탭이 없다
 --   kimbap:no-header    '김밥' 탭 위 10줄 안에 ID 머리글이 없다
 --

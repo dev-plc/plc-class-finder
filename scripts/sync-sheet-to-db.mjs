@@ -1294,20 +1294,11 @@ if (IMPORT_ATTENDANCE) {
               (blanks ? ` (빈칸 ${blanks}칸은 보내지 않았습니다 — 지우기는 10분 트리거가 합니다)` : ''));
 }
 
-// '김밥' 탭에 신청이 하나도 없는데 DB 에는 있다 — 다음 기수 준비로 탭을 비웠거나 수식이 깨진 것이다.
-// 그대로 넣으면 지금 기수의 신청 기록이 통째로 '안 먹음' 이 된다. 넣지 않고 알린다.
-let kimbapEmpty = false;
-if (kimbapRows.length && !kimbapRows.some(k => k.applied)) {
-  const { count, error } = await sb.from('kimbap_signups')
-    .select('member_id', { count: 'exact', head: true }).eq('cohort_id', COHORT_ID).eq('applied', true);
-  if (error) throw new Error(`kimbap_signups: ${error.message}`);
-  if (count > 0) {
-    kimbapEmpty = true;
-    syncWarnings.push('kimbap:empty');
-    console.log(`⚠️  '김밥' 탭에 신청이 하나도 없습니다 (DB 에는 ${count}건) — 김밥은 이번에 넣지 않습니다.`);
-  }
-}
-if (kimbapRows.length && !kimbapEmpty) {
+// '김밥' 탭의 신청이 DB 보다 크게 줄었으면 넣지 않는다 — 다음 기수 준비로 '교육및김밥' 을 비웠거나
+// 수식이 깨진 것이다. 그대로 넣으면 지금 기수의 신청 기록이 통째로 '안 먹음' 이 된다.
+// 비울 때 다음 기수 응답은 남기므로 '하나도 없을 때' 만 보면 놓친다. 탭에 있는 사람끼리만 견준다 —
+// 수료자는 출석부에서 옮겨져 탭에서 빠지는데, 그것까지 줄어든 것으로 세면 안 된다.
+if (kimbapRows.length) {
   console.log('▶ kimbap_signups');
   const kbSkipped = new Set();
   const kb = kimbapRows
@@ -1317,8 +1308,28 @@ if (kimbapRows.length && !kimbapEmpty) {
       return { ...k, member_id: uuid };
     })
     .filter(Boolean);
-  await upsert('kimbap_signups', kb, 'member_id,session_label');
-  console.log(`   ${kb.length}건`);
+
+  const here = new Set(kb.map(k => k.member_id));
+  const now = kb.filter(k => k.applied).length;
+  let before = 0;
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from('kimbap_signups').select('member_id')
+      .eq('cohort_id', COHORT_ID).eq('applied', true)
+      .order('member_id').order('session_label').range(from, from + 999);
+    if (error) throw new Error(`kimbap_signups: ${error.message}`);
+    before += data.filter(r => here.has(r.member_id)).length;
+    if (data.length < 1000) break;
+  }
+  if (before > 0 && (now === 0 || (before >= 30 && now * 2 < before))) {
+    // 수업이 다 끝난 기수면 다음 기수를 준비하는 때다. 날마다 붉게 띄울 일이 아니다
+    const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const over = !sessions.some(x => x.session_date >= today);
+    if (!over) syncWarnings.push('kimbap:empty');
+    console.log(`${over ? 'ℹ️ ' : '⚠️ '} '김밥' 탭의 신청이 ${now}건뿐입니다 (같은 사람들이 DB 에는 ${before}건) — 김밥은 이번에 넣지 않습니다.`);
+  } else {
+    await upsert('kimbap_signups', kb, 'member_id,session_label');
+    console.log(`   ${kb.length}건`);
+  }
   if (kbSkipped.size) {
     console.log(`   ⚠️ 명단에 없는 ${kbSkipped.size}명 무시 (김밥 탭 아이디가 출석부와 다름)`);
   }
