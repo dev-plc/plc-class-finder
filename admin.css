@@ -1039,6 +1039,9 @@ body.dark-mode .att-locked.s-h    { background: #3a2c12; color: #fcd34d; }
    아래로 길어지면 미리보기를 다 덮는다. 나란히 두고 높이를 막아 메모가 종이에
    들어가는 것을 보면서 쓰게 한다. */
 .pr-memo-count { font-size: 12px; color: #667085; }
+/* 열려 있는 동안은 짙게 — 옆의 흰 버튼들 사이에서 닫는 자리가 바로 보이게 (파랑은 인쇄 · 추가가 쓴다) */
+#prMemoToggle[aria-expanded="true"] { background: #344054; border-color: #344054; color: #fff; }
+#prMemoToggle[aria-expanded="true"]:hover { background: #1d2939; }
 .pr-memo-panel {
     display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 14px 22px;
     margin-top: 14px; padding-top: 14px; border-top: 1px solid #f1f2f4;
@@ -1309,6 +1312,7 @@ body.dark-mode .pr-page-chip:not(:has(input:checked)) {
 }
 body.dark-mode .pr-hint { background: #3a2f1a; border-color: #78350f; color: #fbbf24; }
 body.dark-mode .pr-memo-panel { border-top-color: #374151; }
+body.dark-mode #prMemoToggle[aria-expanded="true"] { background: #e5e7eb; border-color: #e5e7eb; color: #111827; }
 body.dark-mode .pr-memo-count, body.dark-mode .pr-memo-help { color: #9ca3af; }
 body.dark-mode .pr-memo-title, body.dark-mode .pr-memo-item-text { color: #e5e7eb; }
 body.dark-mode .pr-memo-item { border-color: #4b5563; }

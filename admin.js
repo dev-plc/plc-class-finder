@@ -1,5 +1,5 @@
 // 데이터 계층. 백엔드(Supabase)는 이 모듈 안에만 있다.
-import { adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=145';
+import { adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=146';
 import {
     ensureLoaded,
     getMembers,
@@ -22,11 +22,11 @@ import {
     isTutorRole,
     getOnsite,
     getOnsiteGuests,
-} from './scripts/members-data.js?v=145';
-import { matches as hangulMatches } from './scripts/hangul.js?v=145';
-import { registerServiceWorker } from './scripts/sw-update.js?v=145';
-import { createOnsiteAdmin } from './scripts/onsite.js?v=145';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=145';
+} from './scripts/members-data.js?v=146';
+import { matches as hangulMatches } from './scripts/hangul.js?v=146';
+import { registerServiceWorker } from './scripts/sw-update.js?v=146';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=146';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=146';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -34,7 +34,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=145';
+} from './scripts/attendance-matrix.js?v=146';
 
 // 로그인 확인. 세션이 없으면 바로 내보내고, 있으면 아직 관리자인지 서버에 묻는다.
 // 연결이 안 돼 모를 때(unknown)는 내보내지 않는다 — 잠깐 끊긴 것으로 작업을 잃게 하지 않는다.
@@ -1645,7 +1645,7 @@ function renderPrintMemos() {
     const teams = getTeams();
     const open = !prMemoPanel.hidden;
 
-    prMemoToggle.textContent = open ? '메모 닫기 ▴' : '📝 메모 넣기 ▾';
+    prMemoToggle.textContent = open ? '✕ 메모 닫기' : '📝 메모 넣기 ▾';
     prMemoToggle.setAttribute('aria-expanded', String(open));
     const withMemo = teams.filter(t => now.some(m => m.teams.includes(t))).length;
     document.getElementById('prMemoCount').textContent = now.length ? `${now.length}개 · ${withMemo}개 조` : '';

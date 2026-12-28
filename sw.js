@@ -12,23 +12,23 @@
 //   한 겹만으로는 새지 않는다는 보장이 없어 둘 다 둔다.
 //   실제로 members-data 가 v33 에서 안 올라가는 일이 있었다.
 
-const CACHE_VERSION = 'plc-v131';
+const CACHE_VERSION = 'plc-v132';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './admin.html',
-  './style.css?v=145',
-  './admin.css?v=145',
-  './script.js?v=145',
-  './admin.js?v=145',
-  './scripts/members-data.js?v=145',
-  './scripts/supabase-config.js?v=145',
-  './scripts/hangul.js?v=145',
-  './scripts/sw-update.js?v=145',
-  './scripts/attendance-matrix.js?v=145',
-  './scripts/onsite.js?v=145',
-  './scripts/admin-auth.js?v=145',
+  './style.css?v=146',
+  './admin.css?v=146',
+  './script.js?v=146',
+  './admin.js?v=146',
+  './scripts/members-data.js?v=146',
+  './scripts/supabase-config.js?v=146',
+  './scripts/hangul.js?v=146',
+  './scripts/sw-update.js?v=146',
+  './scripts/attendance-matrix.js?v=146',
+  './scripts/onsite.js?v=146',
+  './scripts/admin-auth.js?v=146',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
