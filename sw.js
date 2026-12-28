@@ -12,23 +12,23 @@
 //   한 겹만으로는 새지 않는다는 보장이 없어 둘 다 둔다.
 //   실제로 members-data 가 v33 에서 안 올라가는 일이 있었다.
 
-const CACHE_VERSION = 'plc-v129';
+const CACHE_VERSION = 'plc-v130';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './admin.html',
-  './style.css?v=143',
-  './admin.css?v=143',
-  './script.js?v=143',
-  './admin.js?v=143',
-  './scripts/members-data.js?v=143',
-  './scripts/supabase-config.js?v=143',
-  './scripts/hangul.js?v=143',
-  './scripts/sw-update.js?v=143',
-  './scripts/attendance-matrix.js?v=143',
-  './scripts/onsite.js?v=143',
-  './scripts/admin-auth.js?v=143',
+  './style.css?v=144',
+  './admin.css?v=144',
+  './script.js?v=144',
+  './admin.js?v=144',
+  './scripts/members-data.js?v=144',
+  './scripts/supabase-config.js?v=144',
+  './scripts/hangul.js?v=144',
+  './scripts/sw-update.js?v=144',
+  './scripts/attendance-matrix.js?v=144',
+  './scripts/onsite.js?v=144',
+  './scripts/admin-auth.js?v=144',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -113,8 +113,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   const save = (res) => {
-    // 로그인하고 돌아온 주소(?code=)는 저장하지 않는다 — 한 번 쓰고 버리는 주소다
-    if (res && res.status === 200 && res.type === 'basic' && !url.searchParams.has('code')) {
+    if (res && res.status === 200 && res.type === 'basic') {
       const clone = res.clone();
       caches.open(CACHE_VERSION).then(cache => cache.put(req, clone));
     }

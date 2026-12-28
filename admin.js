@@ -1,5 +1,5 @@
 // 데이터 계층. 백엔드(Supabase)는 이 모듈 안에만 있다.
-import { adminSignOut } from './scripts/admin-auth.js?v=143';
+import { adminSignOut } from './scripts/admin-auth.js?v=144';
 import {
     ensureLoaded,
     getMembers,
@@ -22,11 +22,11 @@ import {
     isTutorRole,
     getOnsite,
     getOnsiteGuests,
-} from './scripts/members-data.js?v=143';
-import { matches as hangulMatches } from './scripts/hangul.js?v=143';
-import { registerServiceWorker } from './scripts/sw-update.js?v=143';
-import { createOnsiteAdmin } from './scripts/onsite.js?v=143';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=143';
+} from './scripts/members-data.js?v=144';
+import { matches as hangulMatches } from './scripts/hangul.js?v=144';
+import { registerServiceWorker } from './scripts/sw-update.js?v=144';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=144';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=144';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -34,7 +34,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=143';
+} from './scripts/attendance-matrix.js?v=144';
 
 // 로그인 확인
 if (!sessionStorage.getItem('adminLoggedIn')) {

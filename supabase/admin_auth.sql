@@ -7,7 +7,7 @@
 --
 -- 관리자 표시는 계정의 app_metadata 에 둔다: { "plc_admin": true }
 --   · 사용자가 스스로 바꿀 수 없는 칸이다 (user_metadata 는 바꿀 수 있다 — 쓰지 않는다)
---   · 어떤 방법으로 로그인했는지(구글 · 비밀번호)와 상관없다. DG 와 같은 방식이다 (dg_admin)
+--   · DG 와 같은 방식이다 (dg_admin). 로그인 방법이 바뀌어도(구글 등) 그대로 쓴다
 --   · 토큰에 실린 값이 아니라 **지금 표의 값**을 본다. 표시를 떼면 곧바로 관리자가 아니다
 --     (토큰은 한 시간 살아 있다)
 
@@ -40,9 +40,10 @@ select has_function_privilege('anon', 'public.is_admin()', 'execute')          a
 -- 관리자 한 명 더하기 (계정마다 한 번)
 --
 --   1. Authentication → Users → Add user → Create new user
---        Email = 그분의 **구글 계정 메일** · Password = 아무도 안 쓰는 긴 값 · Auto Confirm User 켬
---      새 가입을 막아 두었으므로(disable_signup) 계정이 먼저 있어야 구글 로그인이 된다.
---      메일이 같으면 첫 구글 로그인 때 이 계정에 저절로 이어진다.
+--        Email = 관리자 메일 · Password = 직접 정한다 · Auto Confirm User 켬
+--      로그인 화면에서는 '@plch.or.kr' 앞의 아이디만 쳐도 된다 (scripts/admin-auth.js EMAIL_DOMAIN). 다른 메일이면 통째로 친다.
+--      ⚠️ 비밀번호는 코드 · 문서 · 채팅에 적지 않는다. 잊으면 계정을 지우고 같은 메일로 다시 만든 뒤
+--         2번을 다시 한다 — 앱에 재설정 화면이 없고, 새 계정에는 관리자 표시가 없다.
 --   2. 아래 덩어리의 주석을 풀고 v_email 한 곳만 고쳐 실행한다.
 --      ⚠️ 고친 것을 커밋하지 않는다 — 공개 저장소라 누가 관리자인지도 적지 않는다.
 --
@@ -51,7 +52,7 @@ select has_function_privilege('anon', 'public.is_admin()', 'execute')          a
 /*
 do $$
 declare
-  v_email text := '여기에_구글_계정_메일';   -- ← 이 한 곳만 고친다
+  v_email text := '여기에_관리자_메일';   -- ← 이 한 곳만 고친다
   v_count int;
 begin
   update auth.users

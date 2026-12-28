@@ -1024,13 +1024,6 @@ body.dark-mode .toggle-thumb {
     color: var(--text-dark);
 }
 
-.admin-google[hidden] { display: none; }
-.admin-google-btn { width: 100%; min-height: 48px; padding: 10px 14px; border: 1.5px solid #747775; border-radius: 10px; background: #fff; color: #1f1f1f; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
-.admin-google-btn:hover { background: #f3f6fc; }
-.admin-google-btn:disabled { cursor: default; color: #5f6368; }
-.admin-google-or { margin: 16px 0 12px; text-align: center; font-size: 14px; color: #5b6472; }
-body.dark-mode .admin-google-or { color: #c9d1da; }
-
 .admin-login-form .input-group {
     margin-bottom: 20px;
 }
