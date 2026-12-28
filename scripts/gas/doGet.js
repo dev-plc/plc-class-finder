@@ -10,6 +10,11 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v45): 김밥 신청 줄을 띄어쓰기가 달라도 찾는다
+//   - '김밥' 탭 주차 칸 수식이 ID 를 한글 · 영문 · 숫자만 남겨 견주게 바뀌었다 (2026-12-29).
+//     앱도 같은 규칙(plcKbKey_)으로 그 사람 줄을 찾는다. 규칙이 갈리면 앱에서 뺀 달이
+//     철자가 다른 줄에 남아 시트에서는 계속 신청으로 보인다.
+//
 // 핵심 변경 (v44): 김밥 신청을 한 사람 한 줄로
 //   - 신청할 때마다 아래에 새 줄을 쌓지 않는다. 그 사람 줄의 시작주차에 '교리1, 2월, 3월' 처럼
 //     달 순서로 이어 붙이고, 뺄 때는 그 달 말만 지운다. '김밥' 탭 수식은 쉼표를 나눠 읽으므로 그대로다.
@@ -199,7 +204,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 44;   // 김밥 신청을 한 사람 한 줄로 (v43: 김밥 월 신청)
+var PLC_GAS_VERSION = 45;   // 김밥 신청 줄을 띄어쓰기가 달라도 찾는다 (v44: 한 사람 한 줄)
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -659,6 +664,14 @@ var TAB_KIMBAP_LOG = "교육및김밥";
 var PLC_KB_ON = "신청";
 var PLC_KB_OFF = "미신청";
 
+// '교육및김밥' 의 ID 를 '김밥' 탭 수식과 **똑같은 규칙**으로 다듬는다:
+//   REGEXREPLACE(TO_TEXT(ID), "[^a-zA-Z0-9가-힣]", "")  — 그리고 시트의 = 은 대소문자를 가리지 않는다.
+// plcNormalizeId_ 를 쓰지 않는다. 그쪽은 전각 숫자 · 풀린 자모까지 맞춰 줘서, 시트에는 안 뜨는 줄을
+// 앱이 '이미 있는 줄' 로 보고 거기에 적는다 — 저장했다는데 김밥 수에는 빠진다.
+function plcKbKey_(v) {
+  return String(v == null ? "" : v).replace(/[^a-zA-Z0-9\uAC00-\uD7A3]/g, "").toLowerCase();
+}
+
 // 같은 이름을 두 번 쓴 주차('나눔' 두 번)가 있어도 아래 계산이 시트 수식과 같은 답을 내야 한다.
 // 수식:  N월 → 월이 같으면 / X만 → 이름이 같으면 / X → 이름이 X 인 **첫** 칸의 날짜부터 그 달 끝까지
 function plcKbHits_(tokens, weeks) {
@@ -874,8 +887,7 @@ function plcKimbapSave_(postData) {
   var base = weeks.filter(function (w) { return w.iso.slice(0, 7) === month && !w.off; });
   if (!base.length) throw new Error("'" + TAB_KIMBAP + "' 탭에 " + mon + "월 수업이 없습니다. 탭의 날짜를 확인해 주세요.");
 
-  // 출석부의 ID 를 글자 그대로 쓴다. '김밥' 탭 수식이 정확히 같은 글자만 찾는다 —
-  // 띄어쓰기 하나가 달라도 그 사람은 조용히 빠진다.
+  // 새 줄에는 출석부의 ID 를 글자 그대로 적는다. 있는 줄은 plcKbKey_ 로 찾고 ID 칸은 고치지 않는다.
   var roster = ss.getSheetByName(TAB_ROSTER);
   if (!roster) throw new Error("'" + TAB_ROSTER + "' 시트를 찾을 수 없습니다.");
   var idCell = roster.getRange(1, 1, Math.min(PLC_HEADER_SCAN_ROWS, roster.getLastRow()), roster.getLastColumn())
@@ -907,7 +919,8 @@ function plcKimbapSave_(postData) {
     lines.forEach(function (l, i) {
       if (!l[0].trim()) return;
       out.lastUsed = i + 2;
-      (byId[l[0]] = byId[l[0]] || []).push({ row: i + 2, on: l[1] === PLC_KB_ON, start: l[2] });
+      var k = plcKbKey_(l[0]);
+      if (k) (byId[k] = byId[k] || []).push({ row: i + 2, on: l[1] === PLC_KB_ON, start: l[2] });
     });
     entries.forEach(function (en) {
       var key = plcNormalizeId_(String((en || {}).name || "") + String((en || {}).phone || ""));
@@ -919,7 +932,7 @@ function plcKimbapSave_(postData) {
         if (open && open.indexOf(w.iso) === -1) return;
         if (en.weeks && typeof en.weeks[w.iso] === "boolean") want[w.iso] = en.weeks[w.iso];
       });
-      var plan = plcKbPlan_(byId[rawId[key]] || [], want, weeks, mon);
+      var plan = plcKbPlan_(byId[plcKbKey_(rawId[key])] || [], want, weeks, mon);
       if (plan.error) { out.failed.push({ id: key, message: plan.error }); return; }
       plan.writes.forEach(function (w) { w.id = rawId[key]; out.writes.push(w); });
       out.people.push({ id: key, weeks: plan.final, changed: plan.writes.length > 0 });
