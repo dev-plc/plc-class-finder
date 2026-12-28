@@ -1,0 +1,669 @@
+// 기수 전환 — 시트에 붙은 프로젝트용
+//
+// 붙이는 곳: 출석부 스프레드시트 → 확장 프로그램 → Apps Script → 새 파일 'switchCohort'.
+//   dbPull(pullAttendance.js) · archiveAttendance.js 와 **같은 프로젝트**에 있어야 한다.
+//   웹앱 프로젝트(doGet.js)가 아니다. 재배포는 필요 없다 — 저장만 하면 된다.
+//
+// PLC → 기수 전환 (메뉴는 pullAttendance.js 의 plcAddMenu). 차례는 COHORT_SWITCH.md:
+//   1. 다음 기수 준비 탭     '4기 준비' 탭을 만든다. 지금 명단과 섞이지 않게 거기서 명단 · 일정을 짠다
+//   2. 지난 기록 넣기        지난 기수들의 기록을 강의 이름에 맞춰 준비 탭에 채운다 (◎ · X · 과제)
+//   3. 기수 바꾸기           3기를 '미수료자(3기)' 로 보관하고 출석부(DB) 를 준비 탭의 내용으로 바꾼다
+//
+// 핵심 변경 (v47):
+//   - 처음 만듦. 전에는 사람이 출석부(DB) 의 줄을 지우고 수식 · 날짜를 고친 뒤, DB 에만 찍힌 ◎ 를
+//     시트로 내려받았다. 그 사이 10분 트리거가 돌면 시트의 빈칸이 ◎ 를 지웠다.
+//     이제 ◎ 는 처음부터 시트에 적힌다. 트리거를 끄고 켤 일도 없다 — 바꾼 뒤 DB 에 새 기수가 생길 때까지는
+//     시트 날짜가 활성 기수와 달라 pushAttendanceToDb 가 스스로 멈춘다 (plcSheetMatchesCohort_).
+//
+// 왜 탭 이름을 맞바꾸지 않나
+//   '과제' · '교육및김밥' · '김밥' 의 수식 수천 개가 출석부(DB) 를 가리킨다. 시트의 수식은 이름이 바뀐 탭을
+//   따라가므로, 이름을 맞바꾸면 그것들이 전부 보관한 3기를 본다. 그래서 출석부(DB) 탭은 그대로 두고 내용만 바꾼다.
+//
+// 지우기 전에 남긴다
+//   보관 탭이 다 되어 이름까지 붙은 뒤에만 출석부(DB) 를 건드린다. 중간에 끊기면(실행 6분 한도 등) 준비 탭이
+//   남아 있으므로 같은 메뉴를 다시 누르면 이어서 한다 (스크립트 속성 PLC_SWITCHING).
+
+var SWC_VERSION = 47;   // 머리말의 '핵심 변경' 과 같이 올린다
+
+var SWC_PROP      = 'PLC_SWITCHING';   // 보관을 마치고 채우는 중인 새 기수 ('4기')
+var SWC_WAIT_TEAM = '미배정';
+var SWC_SPARE     = 12;                // 명단 아래에 남길 빈 줄
+var SWC_PREP_ROWS = 150;               // 준비 탭의 줄 수 (적어도)
+var SWC_MAX_ROWS  = 245;               // '김밥' 탭이 받는 줄 수 (250행 − 머리글 5행)
+var SWC_LECTURES  = ['교리1', '교리2', '교리3', '교리4', '교리5', '교리6', '교리7', '교리8', '교리9', '교리10', '교리11', '교리12',
+                     '성경적대화1', '성경적대화2', '성경적대화3', '성경적대화4'];   // sync-sheet-to-db.mjs 의 CURRICULUM 과 같다
+
+// ============================================================================
+// 메뉴
+// ============================================================================
+
+// 1. 다음 기수 준비 탭. 지금 출석부(DB) 는 읽기만 한다.
+function plcNextPrepare() {
+  var ui = SpreadsheetApp.getUi();
+  var ctx = swcContext_();
+  var have = ctx.ss.getSheetByName(ctx.prepName);
+  var title = ctx.nextId + ' 준비 탭';
+  if (!have && ctx.ss.getSheetByName(ctx.archiveName)) return swcSay_(ui, title, '시트는 이미 ' + ctx.nextId + '로 바꿨습니다.\n\n' + swcNextSteps_(ctx, []));
+
+  var r = ui.prompt(title,
+    (have ? "'" + ctx.prepName + "' 탭이 이미 있습니다. 적어 둔 명단은 그대로 둡니다.\n\n날짜를 다시 놓으려면 첫 수업 날짜를 적으세요 (예: 2027-03-07).\n그냥 열려면 비워 두고 확인을 누르세요."
+          : ctx.nowId + '와 섞이지 않게 ' + ctx.nextId + ' 명단과 일정을 짤 탭을 만듭니다. 지금 출석부(DB) 는 바뀌지 않습니다.\n\n' +
+            '첫 수업 날짜를 적으세요 (예: 2027-03-07). 한 주씩 끝까지 채웁니다.\n아직 모르면 비워 두고 확인을 누르세요.'),
+    ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return '취소';
+
+  var first = swcFirstDate_(r.getResponseText(), ctx.lastIso);
+  if (first.error) { ui.alert(title, first.error, ui.ButtonSet.OK); return first.error; }
+
+  if (have) {
+    if (first.date) swcLayDates_(have, swcRead_(have, ctx.fixed), first.date);
+    ctx.ss.setActiveSheet(have);
+    return arcToast_(ctx.ss, first.date ? '4행 날짜를 ' + swcKey_(first.date) + ' 부터 한 주씩 다시 놓았습니다. 휴강 주를 확인하세요.' : "'" + ctx.prepName + "' 탭을 열었습니다.");
+  }
+
+  var made = swcMakePrep_(ctx, first.date);
+  var fill = swcFill_(ctx, made.sheet);
+  ctx.ss.setActiveSheet(made.sheet);
+  ctx.ss.moveActiveSheet(ctx.roster.getIndex() + 1);
+  var msg = "'" + ctx.prepName + "' 탭을 만들었습니다.\n" +
+    (made.moved ? "\n'미배정' " + made.moved + '명을 옮겨 적었습니다' + (made.dup ? ' (같은 아이디 ' + made.dup + '줄은 하나로)' : '') + '.\n' + swcFillText_(fill) + '\n' : '') +
+    '\n1. Team 에 조, ID 에 아이디를 적습니다. 이어 듣는 분도 조와 아이디만 적으면 됩니다 (튜터 · 장소 · 나이는 저절로).\n' +
+    '2. 3행 강의명과 4행 날짜를 확인합니다. 휴강 주가 다르면 강의명을 옮기고, 주차 수가 다르면 열을 넣거나 지웁니다.\n' +
+    '3. 다 적으면 PLC → 기수 전환 → 지난 기록 넣기.\n\n' +
+    ctx.nowId + '가 끝날 때까지 언제든 고쳐도 됩니다. 앱에는 보이지 않습니다.';
+  ui.alert(title, msg, ui.ButtonSet.OK);
+  return msg;
+}
+
+// 2. 지난 기록 넣기. 준비 탭에만 쓴다. 여러 번 눌러도 된다 (그 뒤에 바뀐 것만 더 채운다).
+function plcNextFill() {
+  var ui = SpreadsheetApp.getUi();
+  var ctx = swcContext_();
+  var prep = ctx.ss.getSheetByName(ctx.prepName);
+  if (!prep) return swcSay_(ui, '지난 기록 넣기', "'" + ctx.prepName + "' 탭이 없습니다. PLC → 기수 전환 → 다음 기수 준비 탭 을 먼저 누르세요.");
+  var fill = swcFill_(ctx, prep);
+  var check = swcCheck_(ctx, swcRead_(prep, ctx.fixed));
+  ctx.ss.setActiveSheet(prep);
+  return swcSay_(ui, '지난 기록 넣기', swcFillText_(fill) + swcCheckText_(check) +
+    (check.errors.length ? '' : '\n\n✅ 기수 바꾸기에 막히는 것이 없습니다.'));
+}
+
+// 3. 기수 바꾸기
+function plcNextSwitch() {
+  var ui = SpreadsheetApp.getUi();
+  var title = '기수 바꾸기';
+  var ctx = swcContext_();
+  var props = PropertiesService.getScriptProperties();
+  // 보관 탭이 없으면 이어서 하지 않는다 — 버전 기록으로 되돌린 시트에서 보관 없이 3기를 덮지 않게
+  var resuming = props.getProperty(SWC_PROP) === ctx.nextId && !!ctx.ss.getSheetByName(ctx.archiveName);
+  var prep = ctx.ss.getSheetByName(ctx.prepName);
+
+  if (!prep) {
+    if (ctx.ss.getSheetByName(ctx.archiveName)) {
+      props.deleteProperty(SWC_PROP);
+      return swcSay_(ui, title, '시트는 이미 ' + ctx.nextId + '로 바꿨습니다.\n\n' + swcNextSteps_(ctx, []));
+    }
+    return swcSay_(ui, title, "'" + ctx.prepName + "' 탭이 없습니다. PLC → 기수 전환 → 다음 기수 준비 탭 을 먼저 누르세요.");
+  }
+
+  if (!resuming) {
+    if (ctx.ss.getSheetByName(ctx.archiveName)) {
+      return swcSay_(ui, title, "'" + ctx.archiveName + "' 탭이 이미 있어 멈춥니다 — 아무것도 바꾸지 않았습니다.\n\n직접 만들어 둔 것이면 그 탭의 이름을 바꾸거나 지운 뒤 다시 누르세요.");
+    }
+    if (swcIso_(new Date()) <= ctx.lastIso) {
+      return swcSay_(ui, title, ctx.nowId + '의 마지막 수업(' + ctx.lastIso + ')이 아직 지나지 않았습니다. 앱은 한 기수만 보여 주므로 그 뒤에 바꿉니다.');
+    }
+    plcSheetMatchesCohort_(arcRead_(ctx.roster).layout.dateCols, ctx.sessions, ctx.nowId);
+    if (!ctx.isCopy) pushAttendanceToDb();   // 마지막으로 적은 출석까지 DB 의 지난 기수 기록에 넣고 나서 (사본의 값은 올리지 않는다)
+  }
+
+  var fill = resuming ? null : swcFill_(ctx, prep);
+  var book = swcRead_(prep, ctx.fixed);
+  var check = swcCheck_(ctx, book);
+  if (check.errors.length) return swcSay_(ui, title, '아무것도 바꾸지 않았습니다.' + swcCheckText_(check));
+
+  var ask = resuming
+    ? ctx.nextId + '로 바꾸던 중에 끊겼습니다. ' + ctx.nowId + "는 '" + ctx.archiveName + "' 에 이미 보관돼 있습니다.\n\n이어서 마무리할까요?"
+    : ctx.nowId + ' → ' + ctx.nextId + '\n\n' +
+      ctx.nextId + ' ' + check.people + '명 · ' + check.firstIso + ' ~ ' + check.lastIso + ' · ' + book.weeks.length + '주\n' +
+      check.teams.map(function (t) { return t.name + ' ' + t.n; }).join(' · ') + '\n\n' +
+      (fill.cells['◎'] + fill.cells['X'] + fill.cells['과제'] ? swcFillText_(fill) : '지난 기록이 있는 분 ' + fill.known + '명') + swcCheckText_(check) + '\n\n' +
+      '· ' + ctx.nowId + " 출석부는 '" + ctx.archiveName + "' 탭으로 보관합니다.\n" +
+      "· 출석부(DB) 를 '" + ctx.prepName + "' 의 내용으로 바꾸고, 준비 탭은 지웁니다.\n" +
+      "· '김밥' 탭의 주차 이름과 날짜를 맞춥니다.\n\n" +
+      '몇 분 걸릴 수 있습니다. 진행할까요?';
+  if (ctx.isCopy) ask = '이 파일은 사본입니다 — 연습이라 원본 시트 · DB · 앱은 바뀌지 않습니다.\n\n' + ask;
+  if (ui.alert(title, ask, ui.ButtonSet.YES_NO) !== ui.Button.YES) return '취소';
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return swcSay_(ui, title, '다른 작업(10분 자동 올리기)이 도는 중입니다. 1분 뒤 다시 누르세요. 아무것도 바꾸지 않았습니다.');
+  try {
+    if (!resuming) {
+      swcArchive_(ctx, book);
+      props.setProperty(SWC_PROP, ctx.nextId);
+    }
+    swcMove_(ctx, prep, book);
+    swcKimbapHeader_(ctx, book);
+    swcRenameOld_(ctx);
+    ctx.ss.setActiveSheet(ctx.roster);
+    ctx.ss.deleteSheet(prep);                // swcMove_ 가 다 옮겨졌는지 맞대 본 뒤다
+    props.deleteProperty(SWC_PROP);
+  } catch (e) {
+    if (props.getProperty(SWC_PROP) !== ctx.nextId) throw e;   // 보관 전 — 출석부(DB) 는 그대로다
+    throw new Error('바꾸는 중에 멈췄습니다: ' + e.message + '\n' + ctx.nowId + "는 '" + ctx.archiveName +
+                    "' 에, " + ctx.nextId + " 명단은 '" + ctx.prepName + "' 에 있습니다. PLC → 기수 전환 → 기수 바꾸기 를 다시 누르면 이어서 합니다.");
+  } finally {
+    lock.releaseLock();
+  }
+  return swcSay_(ui, title, ctx.nextId + '로 바꿨습니다. ' + ctx.nowId + "는 '" + ctx.archiveName + "' 탭에 있습니다.\n\n" +
+                 swcNextSteps_(ctx, check.teams));
+}
+
+function swcNextSteps_(ctx, teams) {
+  if (ctx.isCopy) return '이 파일은 사본입니다. 연습은 여기까지입니다 — GitHub Actions 는 돌리지 않습니다 (원본 시트를 읽습니다). 다 보셨으면 이 파일을 지우세요.';
+  var link = ctx.ss.getSheetByName('새가족링크'), known = {};
+  if (link) link.getRange(1, 1, link.getMaxRows(), 1).getValues().forEach(function (r) { known[String(r[0]).trim()] = 1; });
+  var missing = teams.map(function (t) { return t.name; }).filter(function (n) { return n !== SWC_WAIT_TEAM && !known[n]; });
+  return '이제 할 일\n' +
+    "1. '새가족링크' 탭을 " + ctx.nextId + '의 조 · 링크 · 장소로 고칩니다.' + (missing.length ? ' 아직 없는 조: ' + missing.join(' · ') : '') + '\n' +
+    '2. GitHub → Actions → 시트 → DB 동기화 → 기수 ID 에 ' + ctx.nextId + ", '활성 기수로 지정' 을 켜고 실행합니다.\n\n" +
+    '2번을 하기 전까지 앱은 ' + ctx.nowId + '를 보여 줍니다. 그동안 10분 자동 올리기와 ⟳ 는 스스로 멈춰 있습니다 (실패 메일이 와도 정상입니다).';
+}
+
+// ============================================================================
+// 1. 준비 탭 만들기
+// ============================================================================
+
+function swcMakePrep_(ctx, firstDate) {
+  var src = arcRead_(ctx.roster), L = src.layout;
+  plcSheetMatchesCohort_(L.dateCols, ctx.sessions, ctx.nowId);
+  var hr = L.headerRowIdx, first = hr + 2;                         // 첫 데이터 줄 (1부터)
+  var from = L.dateCols[0].col, to = L.dateCols[L.dateCols.length - 1].col, width = to + 3;   // + 수료 · 결석횟수
+  var idCol = swcCol_(src.values[hr], 'id'), teamCol = swcCol_(src.values[hr], 'team');
+  var tpl = swcTemplates_(src, hr + 1, from, idCol);
+
+  // '미배정' 은 다음 기수에 오실 분들이다. 같은 아이디가 두 줄이면 하나로.
+  var people = [], seen = {}, dup = 0;
+  for (var r = hr + 1; r < src.values.length; r++) {
+    var id = pullNormalizeId_(src.values[r][idCol]);
+    if (!id || String(src.values[r][teamCol]).trim() !== SWC_WAIT_TEAM) continue;
+    if (seen[id]) { dup++; continue; }
+    seen[id] = 1;
+    people.push(src.values[r]);
+  }
+
+  var n = Math.min(SWC_MAX_ROWS, Math.max(SWC_PREP_ROWS, people.length + 40));
+  var rows = [];
+  for (var i = 0; i < n; i++) {
+    var row = [];
+    for (var c = 0; c < width; c++) {
+      var v = people[i] && c < from && !tpl[c] ? arcKeepText_(people[i][c]) : '';
+      row.push(c === idCol && people[i] ? String(people[i][c]).replace(/\s/g, '') : v);
+    }
+    rows.push(row);
+  }
+
+  // 나눔이 둘 이상이면 이름을 다르게. 같으면 김밥에서 '그 주만' 신청을 가릴 수 없다
+  var labels = L.dateCols.map(function (d) { return swcSquash_(d.label); }), k = 0;
+  var many = labels.filter(function (l) { return /^나눔\d*$/.test(l); }).length > 1;
+  labels = labels.map(function (l) { return many && /^나눔\d*$/.test(l) ? '나눔' + (++k) : l; });
+
+  var copy = ctx.roster.copyTo(ctx.ss);
+  try {
+    var filter = copy.getFilter();
+    if (filter) filter.remove();
+    swcFitRows_(copy, hr + 1 + n);
+    var body = copy.getRange(first, 1, n, width);
+    copy.getRange(first, 1, n, copy.getMaxColumns()).clearContent().clearNote();   // 칸 메모('이월 ◎' 등)가 남으면 새로 적은 분의 것이 된다
+    copy.getRange(first, 1, 1, width).copyTo(body, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
+    swcIdRule_(ctx.ss, copy.getRange(first, idCol + 1, n, 1));
+    swcFormulas_(rows, tpl, first, from, to, idCol, hr);
+    body.setValues(rows);
+    swcHead_(copy, hr, from, labels, labels.map(function () { return ''; }));
+    copy.getRange(1, 1, 1, 1).setValue(ctx.nextId);
+    if (firstDate) swcLayDates_(copy, { headerRowIdx: hr, from: from, to: to }, firstDate);
+    copy.setName(ctx.prepName);
+  } catch (e) {
+    try { ctx.ss.deleteSheet(copy); } catch (e2) {}                // 반쯤 된 탭을 남기지 않는다
+    throw e;
+  }
+  return { sheet: copy, moved: people.length, dup: dup };
+}
+
+function swcLayDates_(sheet, book, firstDate) {
+  var row = [];
+  for (var c = book.from, d = new Date(firstDate.getTime()); c <= book.to; c++) {
+    row.push(swcKey_(d));
+    d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7);
+  }
+  sheet.getRange(book.headerRowIdx + 1, book.from + 1, 1, row.length).setNumberFormat('@').setValues([row]);
+}
+
+// 강의명 · 날짜 · 주차별 출석/결석 수
+function swcHead_(sheet, hr, from, labels, keys) {
+  var n = labels.length, first = hr + 2;
+  sheet.getRange(hr, from + 1, 1, n).setValues([labels]);
+  sheet.getRange(hr + 1, from + 1, 1, n).setNumberFormat('@').setValues([keys]);
+  if (hr >= 3) {
+    var count = ['O', 'X'].map(function (mark) {
+      return labels.map(function (_, i) {
+        var col = arcColLetter_(from + 1 + i);
+        return '=COUNTIF(' + col + '$' + first + ':' + col + ',"' + mark + '")';
+      });
+    });
+    sheet.getRange(1, from + 1, 2, n).setValues(count);
+  }
+  sheet.getRange(2, 1, 1, 1).setValue('');                         // A2 = 결석자 확인에서 볼 강의 (ARC_PICK_CELL)
+}
+
+// ============================================================================
+// 2. 지난 기록 넣기
+// ============================================================================
+
+// 규칙 (carry-over-attendance.mjs 와 같다)
+//   지난 어느 기수에서든 들었거나(O · ◎) 과제로 인정받은 강의 → ◎
+//   못 들은 강의는 가장 최근 기수의 X · 과제 를 그대로 — 지금 과제로 메울 수 있어야 한다
+//   '-' 와 빈칸은 옮기지 않는다 (들은 것도 결석도 아니다)
+// 이미 적힌 칸은 더 나은 값으로만 바꾼다: 빈칸 → 무엇이든 · X → 과제 · ◎ · 과제 → ◎. 손으로 적은 ◎ · - 는 그대로.
+// 준비 탭의 O 는 ◎ 로 고친다. 아직 하지 않은 수업에 출석이 있을 수 없다.
+function swcFill_(ctx, prep) {
+  var past = swcPast_(ctx);
+  var book = swcRead_(prep, ctx.fixed);
+  var rank = { '': 0, 'X': 1, '과제': 2, '◎': 3 };
+  var out = { people: 0, known: 0, cells: { '◎': 0, 'X': 0, '과제': 0 }, byCohort: {}, similar: [], full: [] };
+  var block = [], changed = 0;
+
+  for (var r = book.headerRowIdx + 1; r < book.values.length; r++) {
+    var row = book.values[r], id = pullNormalizeId_(row[book.idCol]), rec = past.people[id];
+    if (id) {
+      out.people++;
+      if (rec) {
+        out.known++;
+        rec.cohorts.forEach(function (c) { out.byCohort[c] = (out.byCohort[c] || 0) + 1; });
+      } else {
+        (past.names[id.replace(/\d+$/, '')] || []).forEach(function (other) { out.similar.push(id + ' ↔ ' + other); });
+      }
+    }
+    var line = [], done = 0;
+    book.weeks.forEach(function (w) {
+      var raw = row[w.col], cur = String(raw == null ? '' : raw).trim().toUpperCase();
+      var want = rec && SWC_LECTURES.indexOf(w.label) !== -1 ? rec.marks[w.label] || '' : '';
+      var next = cur === 'O' ? '◎' : cur;
+      if (rank[next] !== undefined && rank[want] > rank[next]) next = want;
+      if (next !== cur) { changed++; out.cells[next]++; }
+      if (next === '◎' && SWC_LECTURES.indexOf(w.label) !== -1) done++;
+      line.push(next === cur ? raw : next);
+    });
+    if (id && done === SWC_LECTURES.length) out.full.push(id);
+    block.push(line);
+  }
+  if (changed) {
+    prep.getRange(book.headerRowIdx + 2, book.from + 1, block.length, book.weeks.length)
+      .setValues(block);
+  }
+  plcLog_(ctx.nextId + ' 준비 탭 — 지난 기록 ' + changed + '칸');
+  return out;
+}
+
+// 지난 기수 기록을 사람마다 모은다. { people: { 아이디: { marks: {강의: 값}, cohorts: [기수] } }, names: { 이름: [아이디] } }
+function swcPast_(ctx) {
+  var people = {}, names = {};
+  ctx.pastIds.forEach(function (cohortId) {                        // 최근 기수부터
+    var enc = encodeURIComponent(cohortId);
+    var label = {};
+    sbGetAll_('sessions?select=session_date,label_norm&is_class=is.true&cohort_id=eq.' + enc + '&order=session_date')
+      .forEach(function (s) { if (s.label_norm) label[s.session_date] = s.label_norm; });
+    var put = function (m, lecture, mark) {
+      var id = pullNormalizeId_(String(m.name || '') + String(m.phone || ''));
+      if (!id || !lecture) return;
+      if (!people[id]) {
+        people[id] = { marks: {}, cohorts: [] };
+        var name = id.replace(/\d+$/, '');
+        (names[name] || (names[name] = [])).push(id);
+      }
+      var p = people[id];
+      if (p.cohorts.indexOf(cohortId) === -1) p.cohorts.push(cohortId);
+      if (mark === '◎' || !p.marks[lecture]) p.marks[lecture] = mark;
+    };
+    sbGetAll_('attendance?select=member_id,session_date,status,members!inner(cohort_id,name,phone)&members.cohort_id=eq.' + enc + '&order=member_id,session_date')
+      .forEach(function (a) {
+        var st = String(a.status == null ? '' : a.status).trim().toUpperCase();
+        if (st === 'O' || st === '◎') put(a.members, label[a.session_date], '◎');
+        else if (st === 'X' || st === '과제') put(a.members, label[a.session_date], st);
+      });
+    sbGetAll_('v_makeup_detail?select=member_id,name,phone,session_label&counted=is.true&cohort_id=eq.' + enc + '&order=member_id,session_label')
+      .forEach(function (d) { put(d, d.session_label, '◎'); });
+  });
+  return { people: people, names: names };
+}
+
+function swcFillText_(f) {
+  var by = Object.keys(f.byCohort).map(function (c) { return c + ' ' + f.byCohort[c] + '명'; }).join(' · ');
+  var list = function (a) { return a.slice(0, 8).join(', ') + (a.length > 8 ? ' 외 ' + (a.length - 8) + '명' : ''); };
+  return '명단 ' + f.people + '명 — 지난 기록이 있는 분 ' + f.known + '명' + (by ? ' (' + by + ')' : '') + ' · 처음 오시는 분 ' + (f.people - f.known) + '명\n' +
+    '새로 적은 칸: ◎ ' + f.cells['◎'] + ' · X ' + f.cells['X'] + ' · 과제 ' + f.cells['과제'] +
+    (f.full.length ? '\n\n16강을 이미 다 들은 분: ' + list(f.full) : '') +
+    (f.similar.length ? '\n\n이름은 같은데 뒤 4자리가 다른 분 (같은 분이면 아이디를 지난 기수와 맞춰 주세요): ' + list(f.similar) : '');
+}
+
+// ============================================================================
+// 확인 — 바꾸기 전에 걸러 낸다
+// ============================================================================
+
+// 동기화의 새 기수 검사(newCohortIssues)와 같은 기준이다. 여기서 먼저 막아야 시트를 되돌릴 일이 없다.
+function swcCheck_(ctx, book) {
+  var errors = [], warns = [];
+  var at = function (w) { return arcColLetter_(w.col + 1) + '열'; };
+
+  // 일정
+  var blank = book.weeks.filter(function (w) { return !w.key; }), nameless = book.weeks.filter(function (w) { return !w.label; });
+  if (blank.length) errors.push('4행 날짜가 비었거나 읽을 수 없습니다: ' + blank.map(at).join(' ') + '. 03/07 처럼 적거나, 안 쓰는 주차면 그 열을 지우세요.');
+  if (nameless.length) errors.push('3행 강의명이 비었습니다: ' + nameless.map(at).join(' '));
+
+  var dates = blank.length ? [] : swcPlace_(book.weeks, ctx.lastIso);
+  var off = book.weeks.filter(function (w, i) { return dates[i] && (dates[i].getDay() !== 0 || swcKey_(dates[i]) !== w.key); });
+  if (off.length) errors.push('일요일이 아닌 날짜: ' + off.map(function (w) { return w.key; }).join(' '));
+  for (var i = 1; i < dates.length; i++) {
+    if (dates[i] <= dates[i - 1]) { errors.push('날짜가 순서대로가 아닙니다: ' + book.weeks[i - 1].key + ' 다음이 ' + book.weeks[i].key); break; }
+  }
+  if (dates.length && swcIso_(dates[0]) <= ctx.lastIso) errors.push('첫 수업(' + swcIso_(dates[0]) + ')이 ' + ctx.nowId + '의 마지막 수업(' + ctx.lastIso + ')보다 뒤가 아닙니다.');
+
+  var labels = book.weeks.map(function (w) { return w.label; });
+  var missing = SWC_LECTURES.filter(function (l) { return labels.indexOf(l) === -1; });
+  if (missing.length) errors.push('3행에 없는 강의: ' + missing.join(' · '));
+  var twice = labels.filter(function (l, n) { return l && l !== '휴강' && labels.indexOf(l) !== n; });
+  if (twice.length) errors.push('3행에 두 번 적힌 이름: ' + twice.join(' · ') + (twice.indexOf('나눔') !== -1 ? ' (나눔1 · 나눔2 로 다르게 적으세요)' : ''));
+  var order = labels.filter(function (l) { return SWC_LECTURES.indexOf(l) !== -1; });
+  if (!missing.length && !twice.length && order.join() !== SWC_LECTURES.join()) errors.push('강의 순서가 다릅니다: ' + order.join(' '));
+
+  // 명단
+  var seen = {}, dup = [], odd = [], wait = 0, people = 0, noId = 0, teams = {}, names = [];
+  for (var r = book.headerRowIdx + 1; r < book.values.length; r++) {
+    var id = pullNormalizeId_(book.values[r][book.idCol]), team = String(book.values[r][book.teamCol] || '').trim();
+    if (!id) { if (team) noId++; continue; }
+    people++;
+    if (seen[id]) dup.push(id);
+    seen[id] = 1;
+    if (!/^[가-힣A-Za-z]+\d{4}$/.test(id)) odd.push(id);
+    if (!team || team === SWC_WAIT_TEAM) { wait++; team = SWC_WAIT_TEAM; }
+    if (!teams[team]) { teams[team] = 0; names.push(team); }
+    teams[team]++;
+  }
+  if (!people) errors.push('명단이 비었습니다.');
+  if (dup.length) errors.push('같은 아이디가 두 줄입니다: ' + dup.join(', '));
+  if (people > SWC_MAX_ROWS) errors.push("명단이 '김밥' 탭이 받는 " + SWC_MAX_ROWS + '줄보다 깁니다.');
+  if (wait) warns.push('조가 없는 분 ' + wait + '명 — 앱에 미배정으로 나옵니다.');
+  if (noId) warns.push('조는 있는데 아이디가 빈 줄 ' + noId + '개 — 들어가지 않습니다.');
+  if (odd.length) warns.push('이름 + 뒤 4자리가 아닌 아이디: ' + odd.slice(0, 8).join(', '));
+  if (ctx.ss.getSheetByName('김밥') && !ctx.ss.getSheetByName('김밥(' + ctx.nowId + ')')) {
+    warns.push("'김밥(" + ctx.nowId + ")' 보관 탭이 없습니다. 바꾸면 '김밥' 탭이 새 명단 · 새 일정으로 다시 계산되니 먼저 값만 남겨 보관하세요.");
+  }
+  return { errors: errors, warns: warns, people: people,
+           teams: names.map(function (n) { return { name: n, n: teams[n] }; }),
+           firstIso: dates.length ? swcIso_(dates[0]) : '', lastIso: dates.length ? swcIso_(dates[dates.length - 1]) : '' };
+}
+
+function swcCheckText_(c) {
+  return (c.errors.length ? '\n\n❌ 고칠 것\n· ' + c.errors.join('\n· ') : '') + (c.warns.length ? '\n\n⚠️ 확인할 것\n· ' + c.warns.join('\n· ') : '');
+}
+
+// ============================================================================
+// 3. 바꾸기
+// ============================================================================
+
+// 출석부(DB) → '미수료자(3기)'. 값만 남기되 '수료' · '결석횟수' 수식은 살린다 — 늦은 과제가 이 탭에 들어오면
+// (homeworkToAttendance 는 이름의 '수료자' 와 '3기' 로 찾는다) 다시 세어야 한다.
+function swcArchive_(ctx, book) {
+  var src = arcRead_(ctx.roster), hr = src.layout.headerRowIdx, header = src.values[hr];
+  var idCol = swcCol_(header, 'id'), teamCol = swcCol_(header, 'team');
+  var next = {};
+  for (var p = book.headerRowIdx + 1; p < book.values.length; p++) next[pullNormalizeId_(book.values[p][book.idCol])] = 1;
+
+  var copy = ctx.roster.copyTo(ctx.ss);
+  try {
+    arcFreeze_(copy, src);
+    ['수료', '결석횟수'].forEach(function (h) {
+      var c = swcCol_(header, h);
+      if (c === -1) return;
+      copy.getRange(hr + 2, c + 1, src.values.length - hr - 1, 1)
+        .setValues(src.values.slice(hr + 1).map(function (row, i) { return [src.formulas[hr + 1 + i][c] || row[c]]; }));
+    });
+    // '미배정' 은 이 기수 사람이 아니다. 새 명단에 옮겨진 줄만 지운다 (아래에서 위로)
+    for (var r = src.values.length - 1; r > hr; r--) {
+      if (String(src.values[r][teamCol]).trim() === SWC_WAIT_TEAM && next[pullNormalizeId_(src.values[r][idCol])]) copy.deleteRows(r + 1, 1);
+    }
+    copy.setName(ctx.archiveName);
+  } catch (e) {
+    try { ctx.ss.deleteSheet(copy); } catch (e2) {}
+    throw e;
+  }
+}
+
+// 준비 탭의 내용 → 출석부(DB). 여러 번 해도 결과가 같다.
+function swcMove_(ctx, prep, book) {
+  var roster = ctx.roster, hr = book.headerRowIdx, first = hr + 2, from = book.from, n = book.weeks.length;
+  var width = book.to + 3, tpl = swcTemplates_(book, hr + 1, from, book.idCol);
+
+  // 아래쪽 빈 줄은 조금만 남긴다
+  var last = hr;
+  for (var r = hr + 1; r < book.values.length; r++) {
+    for (var c = 0; c < from; c++) {
+      if (book.formulas[r][c] === '' && book.values[r][c] !== '' && book.values[r][c] !== false) { last = r; break; }
+    }
+  }
+  var count = Math.min(book.values.length - 1, last + SWC_SPARE) - hr;
+  var rows = [];
+  for (var i = 0; i < count; i++) {
+    rows.push(book.values[hr + 1 + i].slice(0, width).map(function (v, c) {
+      return book.formulas[hr + 1 + i][c] !== '' ? '' : c < from ? arcKeepText_(v) : v;   // 출결 칸은 글자 그대로
+    }));
+  }
+  swcFormulas_(rows, tpl, first, from, book.to, book.idCol, hr);
+
+  if (!swcDiff_(ctx, book, rows, width)) return;                   // 이어서 하는 중 — 여기까지는 이미 됐다
+  var filter = roster.getFilter();
+  if (filter) filter.remove();
+  var done = swcCol_(roster.getRange(hr + 1, 1, 1, roster.getMaxColumns()).getValues()[0], '수료');   // 0부터 = 마지막 주차의 번호(1부터)
+  swcFitCols_(roster, done, n - (done - from));
+  // 날짜를 명단보다 먼저. 날짜가 바뀌는 순간 10분 자동 올리기가 멈춘다 — 거꾸로 하다 끊기면 새 명단의 값이 지난 기수 기록을 덮는다
+  swcHead_(roster, hr, from, book.weeks.map(function (w) { return w.label; }), book.weeks.map(function (w) { return w.key; }));
+  swcFitRows_(roster, hr + 1 + count);
+  roster.getRange(first, 1, count, roster.getMaxColumns()).clearContent().clearNote();
+  prep.getRange(first, 1, count, width).copyTo(roster.getRange(first, 1, count, width), SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
+  roster.getRange(first, 1, count, width).setValues(rows);
+  roster.getRange(1, 1, 1, 1).setValue(ctx.nextId);                // 맨 마지막에 — swcDiff_ 가 '여기까지 됐다' 로 읽는다
+  var diff = swcDiff_(ctx, book, rows, width);                     // 준비 탭을 지우기 전에 맞대 본다
+  if (diff) throw new Error('출석부(DB) 가 준비 탭과 다릅니다 (' + diff + ').');
+}
+
+// 출석부(DB) 가 옮길 내용과 다른 첫 칸 ('C12'). 같으면 ''. 줄 수 · 강의명 · 날짜 · 모든 칸을 본다 (수식 칸은 수식이 들어 있는지만)
+function swcDiff_(ctx, book, rows, width) {
+  var roster = ctx.roster, hr = book.headerRowIdx;
+  if (roster.getMaxRows() !== hr + 1 + rows.length || roster.getMaxColumns() < width) return '줄 · 열 수';
+  var all = roster.getRange(1, 1, roster.getMaxRows(), width), v = all.getValues(), f = all.getFormulas(), tz = Session.getScriptTimeZone();
+  if (v[0][0] !== ctx.nextId) return 'A1';
+  for (var i = 0; i < book.weeks.length; i++) {
+    var w = book.weeks[i];
+    if (arcMMDD_(v[hr][w.col], tz) !== w.key || swcSquash_(v[hr - 1][w.col]) !== w.label) return arcColLetter_(w.col + 1) + (hr + 1);
+  }
+  var plain = function (x) { return x === false ? '' : String(x).replace(/^'/, ''); };   // 체크박스의 빈칸은 false 로 읽힌다
+  for (var r = 0; r < rows.length; r++) {
+    for (var c = 0; c < width; c++) {
+      var want = rows[r][c], at = hr + 1 + r;
+      if (typeof want === 'string' && want.charAt(0) === '=' ? f[at][c] === '' : plain(v[at][c]) !== plain(want)) return arcColLetter_(c + 1) + (at + 1);
+    }
+  }
+  return '';
+}
+
+// '김밥' 탭의 주차 이름(ID 줄 위) · 날짜(ID 줄). 수식은 이 두 줄을 보고 계산한다.
+function swcKimbapHeader_(ctx, book) {
+  var tab = ctx.ss.getSheetByName('김밥');
+  if (!tab) return;
+  var want = [book.weeks.map(function (w) { return w.label; }), book.weeks.map(function (w) { return w.key; })];
+  var L = arcLayout_(tab.getRange(1, 1, Math.min(10, tab.getMaxRows()), tab.getMaxColumns()).getValues(), Session.getScriptTimeZone());
+  if ([L.dateCols.map(function (d) { return swcSquash_(d.label); }), L.dateCols.map(function (d) { return d.key; })].join('|') === want.join('|')) return;
+  var from = L.dateCols[0].col, last = L.dateCols[L.dateCols.length - 1].col, diff = book.weeks.length - (last - from + 1);
+  swcFitCols_(tab, last + 1, diff);
+  if (diff > 0) {
+    var rows = tab.getMaxRows();
+    tab.getRange(1, from + 1, rows, 1).copyTo(tab.getRange(1, last + 1, rows, diff));
+  }
+  tab.getRange(L.headerRowIdx, from + 1, 2, book.weeks.length).setNumberFormat('@').setValues(want);
+}
+
+// 이름이 그대로면 새 기수 것으로 읽히는 탭들
+function swcRenameOld_(ctx) {
+  var names = ctx.ss.getSheets().map(function (s) { return s.getName(); });
+  ctx.ss.getSheets().forEach(function (s) {
+    var name = s.getName(), to = '';
+    if (name === '하차' || name === '온라인현장') to = name + '(' + ctx.nowId + ')';   // 온라인현장: 그대로면 현장조가 이어진다
+    else if (arcIsWeekTab_(s, ctx.roster)) to = ctx.nowId + ' ' + name;                  // 출석부(교리1): 그대로면 새 기수의 교리1 로 열린다
+    if (to && names.indexOf(to) === -1) s.setName(to);
+  });
+}
+
+// ============================================================================
+// 도우미
+// ============================================================================
+
+function swcContext_() {
+  var ss = arcBook_(), roster = arcRoster_(ss);
+  var cohorts = sbGet_('cohorts?select=id,is_active');
+  var no = function (id) { var m = String(id).match(/^(\d+)기$/); return m ? Number(m[1]) : 0; };
+  var active = cohorts.filter(function (c) { return c.is_active; });
+  if (active.length !== 1 || !no(active[0].id)) throw new Error("활성 기수를 알 수 없습니다 (cohorts.is_active). '3기' 처럼 하나여야 합니다.");
+  var nowId = active[0].id, nextId = (no(nowId) + 1) + '기';
+  var sessions = sbGetAll_('sessions?select=session_date&cohort_id=eq.' + encodeURIComponent(nowId) + '&order=session_date');
+  if (!sessions.length) throw new Error(nowId + '의 일정이 DB 에 없습니다.');
+  var archiveName = '미수료자(' + nowId + ')';
+  // 주차 앞의 고정 열 (.note ~ 결혼). 바꾸는 중에 끊겼으면 출석부(DB) 가 반쯤 바뀌어 있을 수 있어 보관 탭에서 읽는다
+  var kept = PropertiesService.getScriptProperties().getProperty(SWC_PROP) === nextId && ss.getSheetByName(archiveName);
+  var ref = arcRead_(kept || roster);
+  return {
+    ss: ss, roster: roster, isCopy: ss.getId() !== pullTargets_().sheetId, nowId: nowId, nextId: nextId, prepName: nextId + ' 준비', archiveName: archiveName,
+    sessions: sessions, lastIso: sessions[sessions.length - 1].session_date,
+    pastIds: cohorts.map(function (c) { return c.id; }).filter(function (id) { return no(id) && no(id) <= no(nowId); })
+      .sort(function (a, b) { return no(b) - no(a); }),
+    fixed: ref.values[ref.layout.headerRowIdx].slice(0, ref.layout.dateCols[0].col).map(function (h) { return String(h).trim(); })
+  };
+}
+
+// 준비 탭을 읽는다. 주차는 '결혼' 다음부터 '수료' 앞까지 — 날짜를 아직 안 적은 칸도 주차로 센다.
+function swcRead_(sheet, fixed) {
+  var range = sheet.getRange(1, 1, sheet.getMaxRows(), sheet.getMaxColumns());
+  var values = range.getValues(), tz = Session.getScriptTimeZone(), hr = -1;
+  for (var i = 0; i < Math.min(10, values.length) && hr === -1; i++) if (swcCol_(values[i], 'id') !== -1) hr = i;
+  if (hr < 1) throw new Error("'" + sheet.getName() + "' 에서 'ID' 줄을 찾을 수 없습니다.");
+  var header = values[hr], from = fixed.length, done = swcCol_(header, '수료');
+  var same = fixed.every(function (h, c) { return String(header[c]).trim() === h; });
+  if (!same || done <= from || swcSquash_(header[done + 1]) !== '결석횟수') throw new Error("'" + sheet.getName() + "' 의 " + (hr + 1) + "행 머리글이 출석부(DB) 와 다릅니다. 주차 앞의 열(" + fixed[0] + ' ~ ' + fixed[from - 1] + ")과 '수료' · '결석횟수' 는 그대로 두세요.");
+  var weeks = [];
+  for (var c = from; c < done; c++) weeks.push({ col: c, key: arcMMDD_(header[c], tz) || '', label: swcSquash_(values[hr - 1][c]) });
+  return { values: values, formulas: range.getFormulas(), headerRowIdx: hr, from: from, to: done - 1, weeks: weeks,
+           idCol: swcCol_(header, 'id'), teamCol: swcCol_(header, 'team') };
+}
+
+function swcCol_(header, name) {
+  return header.map(function (h) { return String(h).trim().toLowerCase(); }).indexOf(name);
+}
+
+function swcSquash_(v) { return String(v == null ? '' : v).replace(/\s+/g, ''); }
+
+// 주차 앞의 열 가운데 수식으로 채우는 열 (튜터 · 담당교역자 · Location · No. · Gen · Age · 결혼).
+// 아이디가 있는 줄의 절반 넘게 수식이면 그 열이다. 자기 탭을 이름으로 부르는 것('출석부(DB)'!I:I)은 이름을 뗀다 —
+// 그래야 준비 탭 · 보관 탭 · 주차별 사본에서도 자기 명단을 본다.
+function swcTemplates_(book, firstIdx, from, idCol) {
+  var tpl = {}, ids = 0, hits = {};
+  for (var r = firstIdx; r < book.values.length; r++) {
+    var person = String(book.values[r][idCol]).trim() !== '';
+    if (person) ids++;
+    for (var c = 0; c < from; c++) {
+      var f = book.formulas[r][c];
+      if (!f) continue;
+      if (!tpl[c]) tpl[c] = { f: f.split("'" + pullTargets_().roster + "'!").join(''), row: r + 1 };
+      if (person) hits[c] = (hits[c] || 0) + 1;
+    }
+  }
+  Object.keys(tpl).forEach(function (c) { if ((hits[c] || 0) * 2 < ids) delete tpl[c]; });
+  return tpl;
+}
+
+// rows(첫 줄 = 시트의 first 번째 줄)에 수식을 넣는다. 손으로 적은 값이 있는 칸은 그대로 둔다.
+function swcFormulas_(rows, tpl, first, from, to, idCol, hr) {
+  var id = '$' + arcColLetter_(idCol + 1), a = arcColLetter_(from + 1), b = arcColLetter_(to + 1);
+  rows.forEach(function (row, i) {
+    var r = first + i;
+    Object.keys(tpl).forEach(function (c) { if (row[c] === '') row[c] = swcShift_(tpl[c].f, tpl[c].row, r); });
+    // 강의 이름으로 고르므로 휴강 · 나눔의 자리가 바뀌어도 맞는다
+    row[to + 1] = '=IF(' + id + r + '="", "", LET(검사범위, FILTER(' + a + r + ':' + b + r + ', REGEXMATCH($' + a + '$' + hr + ':$' + b + '$' + hr + ', "^(교리|성경적대화)[0-9]")), ' +
+      '결석, COUNTIF(검사범위, "X"), 진행, COUNTIF(검사범위, "O") + COUNTIF(검사범위, "◎") + COUNTIF(검사범위, "과제") + 결석, ' +
+      'IF(결석 > 3, "X", IF(진행 >= 16, IF(결석 = 0, "O", "△"), IF(진행 >= 14, "△", "X")))))';
+    row[to + 2] = '=IF(' + id + r + '="", "", COUNTIF(' + a + r + ':' + b + r + ', "X"))';
+  });
+}
+
+// 5행 수식 → r행 수식. 따옴표 안(탭 이름 · 글자)과 $5 처럼 고정한 번호는 그대로 둔다.
+function swcShift_(formula, fromRow, toRow) {
+  if (fromRow === toRow) return formula;
+  var ref = new RegExp('(^|[^A-Za-z0-9_.$])(\\$?[A-Z]{1,3})' + fromRow + '(?![0-9A-Za-z_(])', 'g');
+  return formula.split(/('(?:[^']|'')*'|"(?:[^"]|"")*")/).map(function (part, i) {
+    return i % 2 ? part : part.replace(ref, function (_, before, col) { return before + col + toRow; });
+  }).join('');
+}
+
+// 아이디 칸의 목록은 도움말일 뿐이다 (목록에 없는 새 분도 적을 수 있어야 한다)
+function swcIdRule_(ss, range) {
+  var ref = ss.getSheetByName('DB참조');
+  range.setDataValidation(ref ? SpreadsheetApp.newDataValidation().requireValueInRange(ref.getRange(2, 1, ref.getMaxRows() - 1, 1), true).setAllowInvalid(true).build() : null);
+}
+
+// 마지막 주차(lastCol, 1부터) 바로 앞에서 늘리고 줄인다 — 안쪽이라야 조건부서식 · 다른 탭 수식의 범위가 같이 늘고 준다
+function swcFitCols_(sheet, lastCol, diff) {
+  if (diff > 0) sheet.insertColumnsBefore(lastCol, diff);
+  if (diff < 0) sheet.deleteColumns(lastCol + diff, -diff);
+}
+
+function swcFitRows_(sheet, want) {
+  var have = sheet.getMaxRows();
+  if (have < want) sheet.insertRowsBefore(have, want - have);
+  if (have > want) sheet.deleteRows(want + 1, have - want);
+}
+
+// 적은 글 → 첫 수업 날짜. { date } · { error } · 비었으면 {}
+function swcFirstDate_(text, lastIso) {
+  var s = String(text || '').trim();
+  if (!s) return {};
+  var full = s.match(/^(\d{4})\s*[-.\/년]\s*(\d{1,2})\s*[-.\/월]\s*(\d{1,2})\s*[.일]?$/), short = s.match(/^(\d{1,2})\s*[-.\/월]\s*(\d{1,2})\s*[.일]?$/);
+  if (!full && !short) return { error: "날짜를 읽을 수 없습니다: '" + s + "'\n2027-03-07 처럼 적어 주세요." };
+  var mm = Number(full ? full[2] : short[1]), dd = Number(full ? full[3] : short[2]);
+  var date = full ? new Date(Number(full[1]), mm - 1, dd) : swcPlace_([{ key: ('0' + mm).slice(-2) + '/' + ('0' + dd).slice(-2) }], lastIso)[0];
+  if (date.getMonth() !== mm - 1 || date.getDate() !== dd) return { error: '없는 날짜입니다: ' + s };
+  if (date.getDay() !== 0) return { error: swcIso_(date) + ' 은 일요일이 아닙니다. 첫 주일 날짜를 적어 주세요.' };
+  if (swcIso_(date) <= lastIso) return { error: '지금 기수의 마지막 수업(' + lastIso + ')보다 뒤여야 합니다.' };
+  return { date: date };
+}
+
+// MM/DD 들에 연도를 붙인다. 앞 기수의 마지막 수업 다음에 처음 오는 해 (sync-sheet-to-db.mjs 의 pickStartYear 와 같다 —
+// 60일까지 앞선 것은 겹친 것으로 보고 그 해로 두어 '겹침' 으로 걸린다). 안에서 12월 → 1월이면 거기서부터 다음 해다.
+function swcPlace_(weeks, lastIso) {
+  var y = Number(lastIso.slice(0, 4)), prev = 0;
+  var floor = new Date(y, Number(lastIso.slice(5, 7)) - 1, Number(lastIso.slice(8, 10)) - 60);
+  var make = function (year, key) { return new Date(year, Number(key.slice(0, 2)) - 1, Number(key.slice(3, 5))); };
+  if (weeks.length && make(y, weeks[0].key) < floor) y++;
+  return weeks.map(function (w) {
+    var mm = Number(w.key.slice(0, 2));
+    if (prev - mm > 6) y++;
+    prev = mm;
+    return make(y, w.key);
+  });
+}
+
+function swcIso_(d) { return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
+function swcKey_(d) { return Utilities.formatDate(d, Session.getScriptTimeZone(), 'MM/dd'); }
+
+function swcSay_(ui, title, msg) {
+  plcLog_(title + ' — ' + msg);
+  ui.alert(title, msg, ui.ButtonSet.OK);
+  return msg;
+}

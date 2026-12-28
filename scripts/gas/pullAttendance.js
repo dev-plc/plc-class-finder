@@ -9,6 +9,11 @@
 // 이 파일은 배포가 필요 없다. 메뉴·편집기·트리거 실행은 늘 저장된 최신 코드가 돈다.
 // (배포는 URL 로 부르는 웹 앱에만 필요하다 — 그건 doGet.js 쪽 이야기다)
 //
+// 핵심 변경 (v47):
+//   - 메뉴에 '기수 전환' (새 파일 switchCohort.js — 같은 프로젝트에 붙인다): 다음 기수 준비 탭 · 지난 기록 넣기 ·
+//     기수 바꾸기. 'DB에서 출석 가져오기' 는 그 안의 예비로 옮겼다 — 이제 ◎ 가 처음부터 시트에 적혀 쓸 일이 없다.
+//   - 연결 점검이 switchCohort v47 · checkHomeworkIds v37 을 기대한다.
+//
 // 핵심 변경 (v46):
 //   - 연결 점검이 archiveAttendance v43 을 기대한다 (온라인 → 현장 메모를 A열에 미리 적는 판).
 //   - 기대한 것보다 **옛 번호일 때만** '다시 붙여넣을 파일' 이라고 한다. 예전에는 새 번호여도 다르면
@@ -88,7 +93,10 @@
 //    평소 흐름은 시트 → DB (pushAttendanceToDb, 10분마다 자동).
 //
 // ═══════════════════════════════════════════════════════════════════════════
-// DB → 시트 : 출석 내려받기 — 기수 시작 때만
+// DB → 시트 : 출석 내려받기 — 예비 (평소 · 기수 전환 모두 쓸 일이 없다)
+//
+// v47 부터 기수 전환은 switchCohort.js 가 한다. 지난 기수의 ◎ 를 처음부터 시트에 적으므로
+// DB 에서 내려받을 것이 없다. 그 메뉴를 쓸 수 없어 이월 워크플로(carry-over)로 갈 때만 쓴다.
 //
 // ⚠️ 평소에 돌리지 마세요. 시트를 DB 값으로 덮어씁니다.
 //    원본을 사본으로 덮는 일이라, 시트에만 있는 입력이 사라집니다.
@@ -103,7 +111,7 @@
 // 범위:   출석부 헤더의 모든 날짜 컬럼 (지난 주차·앞으로의 주차 모두)
 //
 // 실행 방법
-//   시트 상단 [PLC] 메뉴 → 'DB에서 출석 가져오기'
+//   시트 상단 [PLC] 메뉴 → 기수 전환 → '예비: DB에서 출석 가져오기'
 //   메뉴가 안 보이면 이 스크립트가 시트에 붙어 있지 않은 것이다.
 //   그 경우 Apps Script 편집기에서 pullAttendanceFromDb 를 골라 ▶ 실행.
 //
@@ -161,27 +169,29 @@ function pullNormalizeId_(v) {
     .replace(/[^0-9A-Za-z\uAC00-\uD7A3]/g, "");
 }
 
-var PLC_PULL_VERSION = 46;   // 머리말의 '핵심 변경' 과 같이 올린다
+var PLC_PULL_VERSION = 47;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 // 같은 프로젝트의 다른 파일들이 지금 몇 번이어야 하는가.
 // ⚠️ homeworkToAttendance.js 의 HTA_VERSION · checkHomeworkIds.js 의 CHK_VERSION ·
-//    archiveAttendance.js 의 ARC_VERSION 을 올리면 여기 숫자도 같이 올린다.
+//    archiveAttendance.js 의 ARC_VERSION · switchCohort.js 의 SWC_VERSION 을 올리면 여기 숫자도 같이 올린다.
 //    그래야 연결 점검이 옛 파일을 알아본다.
-var PLC_SHEET_EXPECTED = { homeworkToAttendance: 39, checkHomeworkIds: 36, archiveAttendance: 43 };
+var PLC_SHEET_EXPECTED = { homeworkToAttendance: 39, checkHomeworkIds: 37, archiveAttendance: 43, switchCohort: 47 };
 
-// 시트 프로젝트 네 파일의 버전. 옛 번호이거나 없는 파일이 있으면 그 파일을 다시 붙여넣는다.
+// 시트 프로젝트 다섯 파일의 버전. 옛 번호이거나 없는 파일이 있으면 그 파일을 다시 붙여넣는다.
 function plcSheetVersions_() {
   // 파일을 안 붙였으면 그 이름이 정의되지 않는다 — typeof 는 그때도 오류 없이 'undefined'
   var v = function (n) { return n === null ? "없음" : "v" + n; };
   var hta = typeof HTA_VERSION !== "undefined" ? HTA_VERSION : null;
   var chk = typeof CHK_VERSION !== "undefined" ? CHK_VERSION : null;
   var arc = typeof ARC_VERSION !== "undefined" ? ARC_VERSION : null;
+  var swc = typeof SWC_VERSION !== "undefined" ? SWC_VERSION : null;
   var stale = [];
   if (hta === null || hta < PLC_SHEET_EXPECTED.homeworkToAttendance) stale.push("homeworkToAttendance");
   if (chk === null || chk < PLC_SHEET_EXPECTED.checkHomeworkIds) stale.push("checkHomeworkIds");
   if (arc === null || arc < PLC_SHEET_EXPECTED.archiveAttendance) stale.push("archiveAttendance");
+  if (swc === null || swc < PLC_SHEET_EXPECTED.switchCohort) stale.push("switchCohort");
   return "코드 버전  : pullAttendance " + v(PLC_PULL_VERSION) + " · homeworkToAttendance " + v(hta) +
-         " · checkHomeworkIds " + v(chk) + " · archiveAttendance " + v(arc) +
+         " · checkHomeworkIds " + v(chk) + " · archiveAttendance " + v(arc) + " · switchCohort " + v(swc) +
          (stale.length ? "  ⚠️ 다시 붙여넣을 파일: " + stale.join(", ") : "  ✅");
 }
 
@@ -229,7 +239,7 @@ function plcCheckKey() {
     // 적혀 있었는데, 그 함수는 시트(원본)를 DB 값으로 덮어쓴다 — 기수를 시작할 때만 쓴다.
     msg += "\n연결 확인 : ✅ 정상입니다." +
            "\n\n평소에는 할 일이 없습니다 — 10분 트리거가 시트 → DB 를 맞춥니다." +
-           "\n'DB에서 출석 가져오기' 는 시트를 DB 값으로 덮어쓰므로 기수를 시작할 때만 씁니다.";
+           "\n'DB에서 출석 가져오기' 는 시트를 DB 값으로 덮어씁니다. 기수 전환 메뉴가 대신하므로 쓸 일이 없습니다.";
   } catch (e) {
     msg += "\n연결 확인 : ❌ " + e.message +
            "\n\n길이가 208 이 아니면 키가 잘린 것입니다." +
@@ -255,8 +265,8 @@ function plcCheckKey() {
 // 메뉴 없이 편집기에서 pullAttendanceFromDb 를 골라 ▶ 실행해도 똑같이 된다.
 function plcAddMenu() {
   try {
-    SpreadsheetApp.getUi()
-      .createMenu('PLC')
+    var ui = SpreadsheetApp.getUi();
+    ui.createMenu('PLC')
       .addItem('지금 DB로 올리기', 'pushAttendanceToDb')
       .addSeparator()
       .addItem('자동 올리기 켜기 (10분마다)', 'plcInstallPushTrigger')
@@ -270,7 +280,13 @@ function plcAddMenu() {
       .addSeparator()
       .addItem('연결 점검', 'plcCheckKey')
       .addItem('과제 아이디 점검', 'plcCheckHomeworkIds')
-      .addItem('⚠️ DB에서 출석 가져오기 (기수 시작 때만)', 'pullAttendanceFromDb')
+      .addSeparator()
+      .addSubMenu(ui.createMenu('기수 전환')
+        .addItem('1. 다음 기수 준비 탭', 'plcNextPrepare')
+        .addItem('2. 지난 기록 넣기 (◎ · X · 과제)', 'plcNextFill')
+        .addItem('3. 기수 바꾸기', 'plcNextSwitch')
+        .addSeparator()
+        .addItem('⚠️ 예비: DB에서 출석 가져오기 (시트를 덮어씀)', 'pullAttendanceFromDb'))
       .addToUi();
   } catch (e) {
     // 시트에 붙어 있지 않은 스크립트면 메뉴를 달 수 없다. 무시.
@@ -526,7 +542,7 @@ function pullAttendanceFromDb() {
     // 한때 묻지 않고 그대로 썼다. 이 함수는 원본(시트)을 덮어쓰고, 트리거로 돌릴 일이
     // 없다 (트리거는 pushAttendanceToDb 뿐). 사람이 숫자를 보고 OK 를 눌러야만 쓴다.
     var stop = "확인 창을 띄울 수 없어 멈춥니다. 아무것도 쓰지 않았습니다 — " +
-               "시트를 열고 메뉴 PLC → 'DB에서 출석 가져오기' 로 실행하세요. (" + e.message + ")";
+               "시트를 열고 메뉴 PLC → 기수 전환 → '예비: DB에서 출석 가져오기' 로 실행하세요. (" + e.message + ")";
     plcLog_(stop);
     return stop;
   }
