@@ -813,7 +813,7 @@ function plcKimbapSave_(postData) {
     }
   }
   // 특이사항에 들어갈 말. 주소가 공개돼 있으므로 아무 글이나 시트에 적히게 두지 않는다.
-  var reasons = { "중간 합류": 1, "온라인 → 현장": 1, "대신 입력": 1, "기타": 1 };
+  var reasons = { "중간 합류": 1, "대신 입력": 1, "기타": 1 };   // 온라인 → 현장은 출석 쪽 메뉴에서 다룬다
   var who = admin ? "관리자" + (reasons[postData.reason] ? " · " + postData.reason : "") : "튜터";
 
   var tz = Session.getScriptTimeZone();

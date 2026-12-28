@@ -33,8 +33,12 @@ select k.cohort_id, k.member_id, m.name, m.phone, m.team, m.status, k.session_la
 from public.kimbap_signups k
 join public.members m on m.id = k.member_id
 join public.cohorts c on c.id = k.cohort_id and c.is_active
+-- '미배정' 은 다음 기수 참여 예정자다 (2026-12-28 사용자). 폼 기본값 '교리1' 때문에 이번 기수
+-- 첫 달 신청으로 세어져 있어 (24명 × 4주) 끝난 기수의 기록에 섞이면 안 된다.
+where m.team is distinct from '미배정'
 on conflict (cohort_id, member_id, session_label) do nothing;
 
 -- 확인: 두 줄이 같아야 한다
---   select count(*), count(*) filter (where applied) from kimbap_signups where cohort_id = '3기';
+--   select count(*), count(*) filter (where applied) from kimbap_signups k join members m on m.id = k.member_id
+--    where k.cohort_id = '3기' and m.team is distinct from '미배정';
 --   select count(*), count(*) filter (where applied) from kimbap_archive where cohort_id = '3기';
