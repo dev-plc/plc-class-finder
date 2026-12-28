@@ -10,6 +10,12 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v44): 김밥 신청을 한 사람 한 줄로
+//   - 신청할 때마다 아래에 새 줄을 쌓지 않는다. 그 사람 줄의 시작주차에 '교리1, 2월, 3월' 처럼
+//     달 순서로 이어 붙이고, 뺄 때는 그 달 말만 지운다. '김밥' 탭 수식은 쉼표를 나눠 읽으므로 그대로다.
+//   - 언제 누가 고쳤는지는 시작주차 칸 메모에 쌓는다. 특이사항은 사람이 쓰는 칸이라 건드리지 않는다.
+//   - 쓰기 직전에 탭을 다시 읽는다. 그 사이 폼 응답이나 정렬로 줄이 밀렸으면 새로 정한다.
+//
 // 핵심 변경 (v43): 앱에서 김밥 월 신청을 받는다
 //   - doPost 에 action "kimbap" 을 더했다. '교육및김밥' 탭에 사람이 치던 말(1월 · 교리7 · 교리7만)
 //     그대로 적으므로 '김밥' 탭 수식은 그대로다.
@@ -193,7 +199,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 43;   // + 김밥 월 신청 (v42: 온라인 → 현장 참석)
+var PLC_GAS_VERSION = 44;   // 김밥 신청을 한 사람 한 줄로 (v43: 김밥 월 신청)
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -644,8 +650,8 @@ function plcRemoveNoonSync() {
 // 수식은 '신청' 줄만 모아 합친다. '미신청' 줄을 새로 넣어도 앞의 신청이 안 지워진다.
 // 그래서 뺄 때는 새 줄을 넣지 않고, 그 달을 켜고 있는 줄을 '미신청' 으로 바꾼다.
 //
-// 앱이 적은 줄은 특이사항이 '[앱 1월]' 로 시작한다. 한 사람 · 한 달에 한 줄이고,
-// 다시 고치면 새 줄을 쌓지 않고 그 줄을 고친다. 사람이 적은 줄은 뺄 때만 손댄다.
+// 한 사람 한 줄이다 (v44). 그 사람의 '신청' 줄(없으면 첫 줄)에 '교리1, 2월, 3월' 처럼 이어 붙인다.
+// 폼 응답으로 줄이 둘 이상이어도 수식이 합쳐 읽으므로 그대로 두고, 뺄 때만 다른 줄도 손댄다.
 //
 // 신청 기간은 DB(v_kimbap_window)가 정한다. 여기서 달력을 따로 계산하지 않는다.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -698,82 +704,97 @@ function plcKbSplit_(v) {
 }
 
 // 한 사람의 한 달을 어떻게 고칠지 정한다. 시트는 건드리지 않는다.
-//   rows  그 사람 줄 [{ row, on, start, note }]   weeks  '김밥' 탭의 주차 [{ label, iso, mon, off }]
+//   rows  그 사람 줄 [{ row, on, start }]   weeks  '김밥' 탭의 주차 [{ label, iso, mon, off }]
 //   want  { iso: true|false } — 적지 않은 주차는 시트에 있는 그대로 둔다
-// 돌려주는 값: { final: {iso: bool}, writes: [{ row|null, status, start, note }], error }
-function plcKbPlan_(rows, want, weeks, mon, who, stamp) {
+// 돌려주는 값: { final: {iso: bool}, writes: [{ row|null, status, start, said }], error }
+function plcKbPlan_(rows, want, weeks, mon) {
   var base = weeks.filter(function (w) { return w.mon === mon && !w.off; }).map(function (w) { return w.iso; });
-  var tag = "[앱 " + mon + "월]";
-  var live = rows.map(function (r) {
-    return { row: r.row, on: r.on, start: String(r.start == null ? "" : r.start), note: String(r.note == null ? "" : r.note) };
-  });
+  var was = rows.map(function (r) { return { row: r.row, on: r.on, start: String(r.start == null ? "" : r.start) }; });
   var hitsOf = function (list) {
     var t = [];
     list.forEach(function (r) { if (r.on) t = t.concat(plcKbSplit_(r.start)); });
     return plcKbHits_(t, weeks);
   };
-  var inMonth = function (hit) { return base.filter(function (d) { return hit[d]; }); };
 
-  var before = hitsOf(live);
-  var target = base.filter(function (d) { return want.hasOwnProperty(d) ? want[d] === true : !!before[d]; });
-  var final = {};
-  base.forEach(function (d) { final[d] = target.indexOf(d) !== -1; });
-  if (base.every(function (d) { return final[d] === !!before[d]; })) return { final: final, writes: [] };
+  var before = hitsOf(was), final = {};
+  base.forEach(function (d) { final[d] = want.hasOwnProperty(d) ? want[d] === true : !!before[d]; });
+  var added = base.filter(function (d) { return final[d] && !before[d]; });
+  var dropped = base.filter(function (d) { return !final[d] && before[d]; });
+  if (!added.length && !dropped.length) return { final: final, writes: [] };
 
-  var changed = [];
-  var touch = function (r) { if (changed.indexOf(r) === -1) changed.push(r); };
-
-  // 앱 줄 — 이 달 것만 적혀 있을 때만 앱 줄로 본다 (사람이 고쳐 다른 달이 섞였으면 사람 줄로 친다)
-  var mine = live.filter(function (r) {
-    if (r.note.indexOf(tag) !== 0) return false;
-    var h = plcKbHits_(plcKbSplit_(r.start), weeks);
-    return weeks.every(function (w) { return w.mon === mon || !h[w.iso]; });
-  })[0] || null;
-
-  // 1) 빼야 할 주차를 켜고 있는 사람 줄을 끈다. 다른 달이 같이 적힌 줄은 이 달 것만 덜어 낸다.
-  live.forEach(function (r) {
-    if (r === mine || !r.on) return;
-    var toks = plcKbSplit_(r.start);
-    if (inMonth(plcKbHits_(toks, weeks)).every(function (d) { return final[d]; })) return;
-    var keep = toks.filter(function (t) {
-      var h = plcKbHits_([t], weeks);
-      return weeks.every(function (w) { return w.mon !== mon || !h[w.iso]; });
-    });
-    if (keep.length) r.start = keep.join(", "); else r.on = false;
-    r.note = (r.note ? r.note + " · " : "") + "앱에서 " + mon + "월 뺌 " + stamp;
-    touch(r);
-  });
-
-  // 2) 남은 사람 줄이 못 채우는 주차를 앱 줄 하나로 채운다
-  var others = hitsOf(live.filter(function (r) { return r !== mine; }));
-  var need = target.filter(function (d) { return !others[d]; });
-  if (need.length) {
-    var toks2 = plcKbTokens_(need, weeks);
-    if (!toks2) return { error: "'김밥' 탭에 같은 주차 이름이 두 번 있어 이 주만 적을 수 없습니다. 탭의 이름을 다르게 고쳐 주세요" };
-    if (!mine) { mine = { row: null, on: true, start: "", note: "" }; live.push(mine); }
-    mine.on = true;
-    mine.start = toks2.join(", ");
-    mine.note = tag + " " + who + " " + stamp;
-    touch(mine);
-  } else if (mine && mine.on) {
-    mine.on = false;
-    mine.note = tag + " " + who + " " + stamp;
-    touch(mine);
-  }
-
-  // 3) 적기 전에 수식과 같은 계산으로 다시 본다. 다른 달이 하나라도 달라지면 쓰지 않는다.
-  var after = hitsOf(live);
-  var ok = weeks.every(function (w) {
-    return w.off || !!after[w.iso] === (w.mon === mon ? final[w.iso] : !!before[w.iso]);
-  });
-  if (!ok) return { error: "시트의 다른 줄과 겹쳐 앱에서 고칠 수 없습니다. '" + TAB_KIMBAP_LOG + "' 탭에서 고쳐 주세요" };
-
-  return {
-    final: final,
-    writes: changed.map(function (r) {
-      return { row: r.row, status: r.on ? PLC_KB_ON : PLC_KB_OFF, start: r.start, note: r.note };
-    })
+  var inMonth = function (tok) {
+    var h = plcKbHits_([tok], weeks);
+    return weeks.some(function (w) { return w.mon === mon && h[w.iso]; });
   };
+  var firstDay = function (tok) {
+    var h = plcKbHits_([tok], weeks);
+    var w = weeks.filter(function (x) { return h[x.iso]; })[0];
+    return w ? w.iso : "";
+  };
+
+  // 먼저 이 달 말을 다시 써서 짧게 적어 본다. 다른 달까지 걸친 말('나눔만')이 섞여 안 되면 덧붙이기만 한다.
+  var twice = false;
+  for (var pass = 0; pass < 2; pass++) {
+    var live = was.map(function (r) { return { row: r.row, on: r.on, start: r.start }; });
+    var mine = live.filter(function (r) { return r.on; })[0] || live[0];
+    if (!mine) { mine = { row: null, on: false, start: "" }; live.push(mine); }
+
+    // 1) 빼야 할 주차를 켜고 있는 줄에서 이 달 말을 덜어 낸다. 남는 말이 없으면 '미신청'
+    live.forEach(function (r) {
+      if (!r.on) return;
+      var toks = plcKbSplit_(r.start), h = plcKbHits_(toks, weeks);
+      var over = base.some(function (d) { return h[d] && !final[d]; });
+      if (!over && !(pass === 0 && r === mine)) return;
+      var keep = toks.filter(function (t) { return !inMonth(t); });
+      if (keep.length === toks.length) return;
+      r.start = keep.join(", ");
+      r.on = keep.length > 0;
+    });
+
+    // 2) 모자라는 주차를 그 사람 줄에 달 순서로 끼운다.
+    //    '미신청' 줄에 있던 말은 잇지 않고 바꾼다 — 그대로 켜면 신청하지 않은 달까지 켜진다
+    var now = hitsOf(live);
+    var need = base.filter(function (d) { return final[d] && !now[d]; });
+    if (need.length) {
+      var add = plcKbTokens_(need, weeks);
+      if (!add) { twice = true; continue; }
+      var list = mine.on ? plcKbSplit_(mine.start) : [];
+      var at = 0;
+      while (at < list.length && firstDay(list[at]) <= need[0]) at++;
+      mine.start = list.slice(0, at).concat(add, list.slice(at)).join(", ");
+      mine.on = true;
+    }
+
+    // 3) 적기 전에 수식과 같은 계산으로 다시 본다. 다른 달이 하나라도 달라지면 쓰지 않는다.
+    var after = hitsOf(live);
+    var ok = weeks.every(function (w) {
+      return w.off || !!after[w.iso] === (w.mon === mon ? final[w.iso] : !!before[w.iso]);
+    });
+    if (!ok) continue;
+
+    var say = function (isos, verb) {
+      if (!isos.length) return "";
+      return (plcKbTokens_(isos, weeks) || [mon + "월 " + isos.length + "주"]).join(", ") + " " + verb;
+    };
+    var said = [say(added, "넣음"), say(dropped, "뺌")].filter(String).join(", ");
+    var writes = [];
+    live.forEach(function (r, i) {
+      var old = was[i];
+      if (old && old.on === r.on && old.start === r.start) return;
+      // 신청 ↔ 미신청이 바뀌면 앞에 적혀 있던 말이 칸에서 사라진다. 메모에 남긴다
+      var lost = old && old.on !== r.on && old.start.trim() ? " (앞: " + (old.on ? "" : PLC_KB_OFF + " ") + old.start.trim() + ")" : "";
+      writes.push({ row: r.row, status: r.on ? PLC_KB_ON : PLC_KB_OFF, start: r.start, said: said + lost });
+    });
+    return { final: final, writes: writes };
+  }
+  return { error: twice
+    ? "'김밥' 탭에 같은 주차 이름이 두 번 있어 이 주만 적을 수 없습니다. 탭의 이름을 다르게 고쳐 주세요"
+    : "시트의 다른 줄과 겹쳐 앱에서 고칠 수 없습니다. '" + TAB_KIMBAP_LOG + "' 탭에서 고쳐 주세요" };
+}
+
+// 시작주차 칸 메모에 한 줄을 더한다. 끝없이 길어지지 않게 마지막 40줄만 남긴다
+function plcKbMemo_(old, line) {
+  return String(old || "").split("\n").filter(String).concat(line).slice(-40).join("\n");
 }
 
 // '김밥' 탭 머리글에서 주차를 읽는다. 날짜(MM/DD)는 DB 의 일정과 맞춰 연도를 붙인다.
@@ -839,7 +860,7 @@ function plcKimbapSave_(postData) {
     }
     open = win.weeks;
   }
-  // 특이사항에 들어갈 말. 주소가 공개돼 있으므로 아무 글이나 시트에 적히게 두지 않는다.
+  // 칸 메모에 들어갈 말. 주소가 공개돼 있으므로 아무 글이나 시트에 적히게 두지 않는다.
   var reasons = { "중간 합류": 1, "대신 입력": 1, "기타": 1 };   // 온라인 → 현장은 출석 쪽 메뉴에서 다룬다
   var who = admin ? "관리자" + (reasons[postData.reason] ? " · " + postData.reason : "") : "튜터";
 
@@ -868,43 +889,56 @@ function plcKimbapSave_(postData) {
   if (!log) throw new Error("'" + TAB_KIMBAP_LOG + "' 탭을 찾을 수 없습니다.");
   var head = log.getRange(1, 1, 1, log.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
   var col = {};
-  ["타임스탬프", "ID", "김밥", "시작주차", "특이사항"].forEach(function (h) {
+  ["타임스탬프", "ID", "김밥", "시작주차"].forEach(function (h) {
     col[h] = head.indexOf(h) + 1;
     if (!col[h]) throw new Error("'" + TAB_KIMBAP_LOG + "' 탭에 '" + h + "' 열이 없습니다.");
   });
   var teamCol = head.indexOf("조배정") + 1;
-  var n = Math.max(log.getLastRow() - 1, 1);
-  var column = function (h) { return log.getRange(2, col[h], n, 1).getValues(); };
-  var ids = column("ID"), sts = column("김밥"), starts = column("시작주차"), notes = column("특이사항");
-
-  // 이름 없이 '신청 · 교리1' 만 미리 채워 둔 줄이 아래에 수백 개 있다.
-  // 마지막으로 이름이 적힌 줄 다음이 새 줄 자리다.
-  var byId = {}, lastUsed = 1;
-  for (var i = 0; i < ids.length; i++) {
-    var id = String(ids[i][0] == null ? "" : ids[i][0]);
-    if (!id.trim()) continue;
-    lastUsed = i + 2;
-    (byId[id] = byId[id] || []).push({
-      row: i + 2, on: String(sts[i][0]) === PLC_KB_ON, start: starts[i][0], note: notes[i][0]
+  var read = function () {
+    return log.getRange(2, 1, Math.max(log.getLastRow() - 1, 1), head.length).getValues().map(function (r) {
+      return ["ID", "김밥", "시작주차"].map(function (h) { var v = r[col[h] - 1]; return String(v == null ? "" : v); });
     });
+  };
+
+  var decide = function (lines) {
+    // 이름 없이 '신청 · 교리1' 만 미리 채워 둔 줄이 아래에 수백 개 있다.
+    // 마지막으로 이름이 적힌 줄 다음이 새 줄 자리다.
+    var out = { people: [], failed: [], writes: [], lastUsed: 1 }, byId = {}, seenId = {};
+    lines.forEach(function (l, i) {
+      if (!l[0].trim()) return;
+      out.lastUsed = i + 2;
+      (byId[l[0]] = byId[l[0]] || []).push({ row: i + 2, on: l[1] === PLC_KB_ON, start: l[2] });
+    });
+    entries.forEach(function (en) {
+      var key = plcNormalizeId_(String((en || {}).name || "") + String((en || {}).phone || ""));
+      if (!key || seenId[key]) return;
+      seenId[key] = true;
+      if (!rawId[key]) { out.failed.push({ id: key, message: "출석부에 없는 사람입니다" }); return; }
+      var want = {};
+      base.forEach(function (w) {
+        if (open && open.indexOf(w.iso) === -1) return;
+        if (en.weeks && typeof en.weeks[w.iso] === "boolean") want[w.iso] = en.weeks[w.iso];
+      });
+      var plan = plcKbPlan_(byId[rawId[key]] || [], want, weeks, mon);
+      if (plan.error) { out.failed.push({ id: key, message: plan.error }); return; }
+      plan.writes.forEach(function (w) { w.id = rawId[key]; out.writes.push(w); });
+      out.people.push({ id: key, weeks: plan.final, changed: plan.writes.length > 0 });
+    });
+    return out;
+  };
+
+  // 쓰기 직전에 다시 읽어 그대로인지 본다. 폼 응답은 이 잠금을 모르고 들어오고, 사람이 정렬할 수도
+  // 있다 — 줄이 밀린 채로 쓰면 남의 신청을 고친다. 달라졌으면 한 번만 새로 정한다.
+  var lines = read(), todo = decide(lines);
+  for (var tries = 0; todo.writes.length; tries++) {
+    SpreadsheetApp.flush();
+    var again = read();
+    if (JSON.stringify(again) === JSON.stringify(lines)) break;
+    if (tries === 1) throw new Error("'" + TAB_KIMBAP_LOG + "' 탭이 지금 바뀌는 중입니다. 잠시 뒤 다시 저장해 주세요.");
+    lines = again;
+    todo = decide(lines);
   }
-
-  var people = [], failed = [], writes = [], seenId = {};
-  entries.forEach(function (en) {
-    var key = plcNormalizeId_(String((en || {}).name || "") + String((en || {}).phone || ""));
-    if (!key || seenId[key]) return;
-    seenId[key] = true;
-    if (!rawId[key]) { failed.push({ id: key, message: "출석부에 없는 사람입니다" }); return; }
-    var want = {};
-    base.forEach(function (w) {
-      if (open && open.indexOf(w.iso) === -1) return;
-      if (en.weeks && typeof en.weeks[w.iso] === "boolean") want[w.iso] = en.weeks[w.iso];
-    });
-    var plan = plcKbPlan_(byId[rawId[key]] || [], want, weeks, mon, who, stamp);
-    if (plan.error) { failed.push({ id: key, message: plan.error }); return; }
-    plan.writes.forEach(function (w) { w.id = rawId[key]; writes.push(w); });
-    people.push({ id: key, weeks: plan.final, changed: plan.writes.length > 0 });
-  });
+  var people = todo.people, failed = todo.failed, writes = todo.writes, lastUsed = todo.lastUsed;
 
   // ── 시트에 쓴다 (원본)
   var fresh = writes.filter(function (w) { return !w.row; });
@@ -922,8 +956,9 @@ function plcKimbapSave_(postData) {
       }
     }
     log.getRange(w.row, col["김밥"]).setValue(w.status);
-    log.getRange(w.row, col["시작주차"]).setValue(w.start);
-    log.getRange(w.row, col["특이사항"]).setValue(w.note);
+    var cell = log.getRange(w.row, col["시작주차"]);
+    cell.setValue(w.start);
+    cell.setNote(plcKbMemo_(cell.getNote(), stamp + " " + who + ": " + w.said));
   });
 
   // ── DB 사본. 실패해도 저장은 성공이다 — 정오 동기화가 맞춘다.
