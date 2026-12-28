@@ -238,6 +238,10 @@ GAS 웹앱은 `application/json` 을 받으면 preflight 때문에 CORS 로 막�
   - **관리자인지는 DB 의 `is_admin()` 한 곳이 정한다** (`supabase/admin_auth.sql`, v145). 계정의 `app_metadata.plc_admin`
     을 보고, 사용자가 바꿀 수 있는 `user_metadata` 는 보지 않는다. 화면의 로그인(`scripts/admin-auth.js`)은 토큰을
     받아 올 뿐 아무것도 막지 않는다 — 막으려면 함수 · 정책 · GAS 가 이것을 봐야 한다. 누가 관리자인지는 저장소에 적지 않는다
+  - **출석부 출력 메모(`print_memos`)는 관리자만 읽고 쓴다** (`supabase/print_memos.sql`, v149). 앱이 시트를 거치지 않고
+    DB 에 바로 쓰는 **유일한** 표다 — 출결이 아니고 시트에 원본이 없다. 화면은 `adminDb()`(`scripts/admin-auth.js`)로 관리자
+    토큰을 실어 부른다. 고치고 지울 때 읽어 온 `updated_at` 을 조건으로 붙인다 — 빼면 다른 관리자가 고친 것을 말없이 덮는다.
+    못 읽었으면 화면에 붉게 뜨고 인쇄 전에 묻는다 (메모 없는 종이가 말없이 나가지 않게)
   - `set_attendance_batch` 도 anon 이 부를 수 있다 (GAS 가 anon 키로 부른다). DB 사본이라
     10분 트리거가 시트 값으로 되돌리지만, 거두려면 GAS 를 service 키로 먼저 옮겨야 한다
 

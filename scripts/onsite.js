@@ -6,7 +6,7 @@
 // GAS 에도 '안 왔다' 를 출석부에 적는 길이 없다 (무르면 앞 값으로 되돌릴 뿐이다).
 import {
     getOnlineMembers, getHostTeams, getOnsite, getOnsiteGuests, saveOnsite, getSessionKey, isOnlineLocation, getTeamMembers,
-} from './members-data.js?v=148';
+} from './members-data.js?v=149';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

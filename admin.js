@@ -1,5 +1,5 @@
 // 데이터 계층. 백엔드(Supabase)는 이 모듈 안에만 있다.
-import { adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=148';
+import { adminDb, adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=149';
 import {
     ensureLoaded,
     getMembers,
@@ -22,11 +22,11 @@ import {
     isTutorRole,
     getOnsite,
     getOnsiteGuests,
-} from './scripts/members-data.js?v=148';
-import { matches as hangulMatches } from './scripts/hangul.js?v=148';
-import { registerServiceWorker } from './scripts/sw-update.js?v=148';
-import { createOnsiteAdmin } from './scripts/onsite.js?v=148';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=148';
+} from './scripts/members-data.js?v=149';
+import { matches as hangulMatches } from './scripts/hangul.js?v=149';
+import { registerServiceWorker } from './scripts/sw-update.js?v=149';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=149';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=149';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -34,7 +34,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=148';
+} from './scripts/attendance-matrix.js?v=149';
 
 // 로그인 확인. 세션이 없으면 바로 내보내고, 있으면 아직 관리자인지 서버에 묻는다.
 // 연결이 안 돼 모를 때(unknown)는 내보내지 않는다 — 잠깐 끊긴 것으로 작업을 잃게 하지 않는다.
@@ -219,7 +219,7 @@ tabBtns.forEach(btn => {
         // 기수 결과는 이 탭을 열 때 처음 가져온다 — 다른 탭만 쓰는 날에는 부를 이유가 없다
         if (tabName === 'results') openResultsTab();
         // 닫혀 있는 동안 그린 출석부는 메모가 칸에 맞는지 잴 수 없었다
-        if (tabName === 'print') { prFitMemos(); renderPrintMemos(); }
+        if (tabName === 'print') { prFitMemos(); renderPrintMemos(); loadPrintMemos(); }
     });
 });
 
@@ -1396,6 +1396,7 @@ function initPrintTab() {
 
     syncKimbapDefault();
     renderPrintPreview();
+    loadPrintMemos();
 }
 
 // 주차를 바꾸면 김밥 칸을 다시 잡는다.
@@ -1490,16 +1491,17 @@ function prPickBox(key) {
 // 목록에서 고치면 그 메모가 든 조가 한꺼번에 바뀌고, 지우면 한꺼번에 빠진다.
 // 같은 글을 같은 곳에 또 넣으면 새로 만들지 않고 그 메모에 조를 더한다.
 //
-// 이 브라우저(localStorage)에만 남는다. DB 에 두면 anon 키로 누구나 읽는다 —
-// 튜터에게 하는 말에는 사람 이야기가 섞일 수 있다.
+// 원본은 DB 의 print_memos 다 (supabase/print_memos.sql, v149). 관리자만 읽고 쓴다 — 튜터에게 하는
+// 말에는 사람 이야기가 섞일 수 있다. 전에는 쓴 사람의 브라우저(localStorage)에만 남았다.
 //
 // DGfinder v139 · v140 에서 먼저 만들어 쓰고 있는 것을 옮겼다.
 // ---------------------------------------------------------------------------
-const PR_MEMO_KEY = 'plc_admin_print_memo_v1';
-const PR_MEMO_KEEP = 12;        // 최근 이만큼의 주차만 남긴다
+const PR_MEMO_OLD_KEY = 'plc_admin_print_memo_v1';     // v148 까지 메모가 있던 자리. DB 로 옮기고 지운다
 const PR_MEMO_MAX = 300;        // admin.html 의 maxlength 와 같다
 
-let prMemoStore = {};           // { 'YYYY-MM-DD': [ { id, text, place, teams: [조 이름] } ] }
+let prMemoStore = {};           // { 'YYYY-MM-DD': [ { id, text, place, teams: [조 이름], at: 고친 때 } ] }
+let prMemoError = '';           // 마지막으로 읽었을 때 실패한 까닭. null = 잘 읽었다 · '' = 아직 읽는 중
+let prMemoSaving = false;
 let prMemoSel = null;           // 쓰는 칸에서 고른 조 (Set). null = 손대지 않았다 → 전체
 let prMemoEditing = null;       // 고치는 중인 메모 id. null = 새 메모
 
@@ -1516,38 +1518,62 @@ const prMemoCancel = document.getElementById('prMemoCancel');
 const prMemoImport = document.getElementById('prMemoImport');
 const prMemoStatus = document.getElementById('prMemoStatus');
 
-const prMemoNewId = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const prMemoSay = (msg) => { if (prMemoStatus) prMemoStatus.textContent = msg; };
 const prMemoDay = (iso) => String(iso).slice(5).replace('-', '/');
 
-function loadPrintMemos() {
-    prMemoStore = {};
-    let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(PR_MEMO_KEY) || 'null'); }
-    catch { /* 깨진 값은 버린다 */ }
-    if (!saved || typeof saved !== 'object') return;
-    for (const [date, list] of Object.entries(saved)) {
-        if (!Array.isArray(list)) continue;
-        prMemoStore[date] = list
-            .filter(m => m && typeof m.text === 'string' && m.text.trim() && Array.isArray(m.teams) && m.teams.length)
-            .map(m => ({
-                id: String(m.id || prMemoNewId()),
-                text: m.text.trim().slice(0, PR_MEMO_MAX),
-                place: m.place === 'tutor' ? 'tutor' : 'note',
-                teams: [...new Set(m.teams.map(String))],
-            }));
+// 이 기수의 메모를 전부 읽는다. 탭을 열 때 · 화면으로 돌아올 때 · 저장한 뒤 — 다른 관리자가 고친 것도 들어온다.
+// 한 번에 하나씩 돈다. 겹치면 저장하기 전에 읽은 것이 나중에 와 새 메모를 지운 것처럼 보인다.
+let prMemoLoad = Promise.resolve();
+const loadPrintMemos = () => (prMemoLoad = prMemoLoad.catch(() => {}).then(readPrintMemos));
+
+async function readPrintMemos() {
+    const cohort = getCohortId();
+    if (!cohort) return;
+    const read = () => adminDb(`print_memos?select=id,session_date,body,place,teams,updated_at&cohort_id=eq.${encodeURIComponent(cohort)}&order=created_at,id`);
+    let store = null, error = null;
+    try {
+        let rows = await read();
+        try { if (await prMemoMoveOld(cohort, rows)) rows = await read(); }
+        catch (e) { error = `이 브라우저에 있던 메모를 아직 옮기지 못했습니다 — ${e.message}`; }
+        store = {};
+        for (const r of rows) (store[r.session_date] ||= []).push({ id: r.id, text: r.body, place: r.place, teams: r.teams, at: r.updated_at });
+    } catch (e) { error = `메모를 불러오지 못했습니다 — ${e.message}`; }
+
+    // 고치던 메모를 다른 곳에서 지웠다. 쓰던 글은 남겨 새 메모로 넣을 수 있게 한다
+    const gone = store && prMemoEditing && !Object.values(store).flat().some(m => m.id === prMemoEditing);
+    if (gone) { prMemoEditing = null; prMemoSay('고치던 메모가 다른 곳에서 지워졌습니다. 추가하면 새 메모로 들어갑니다.'); }
+
+    const changed = store && JSON.stringify(store) !== JSON.stringify(prMemoStore);
+    prMemoError = error;        // 못 읽었으면 전에 읽은 것을 그대로 둔다
+    if (changed) { prMemoStore = store; renderPrintPreview(); } else renderPrintMemos();
+}
+
+// v148 까지 이 브라우저에만 있던 메모를 DB 로 옮긴다 (한 번). 다 들어간 뒤에만 지운다 —
+// 중간에 끊기면 다음에 다시 하고, 이미 들어간 것은 같은 메모라 조만 합쳐진다.
+async function prMemoMoveOld(cohort, rows) {
+    let old = null;
+    try { old = JSON.parse(localStorage.getItem(PR_MEMO_OLD_KEY) || 'null'); } catch { /* 깨진 값은 버린다 */ }
+    if (!old || typeof old !== 'object') return false;
+    const put = new Map();
+    for (const [date, list] of Object.entries(old)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(list)) continue;
+        for (const m of list) {
+            if (typeof m?.text !== 'string' || !m.text.trim() || !Array.isArray(m.teams) || !m.teams.length) continue;
+            const body = m.text.trim().slice(0, PR_MEMO_MAX), place = m.place === 'tutor' ? 'tutor' : 'note', key = [date, place, body].join('|');
+            const had = put.get(key) || rows.find(r => r.session_date === date && r.place === place && r.body === body);
+            put.set(key, { id: had?.id, session_date: date, place, body, teams: [...new Set([...(had?.teams || []), ...m.teams.map(String)])] });
+        }
     }
+    const all = [...put.values()], fresh = all.filter(m => !m.id);
+    if (fresh.length) await adminDb('print_memos', { method: 'POST', body: fresh.map(m => ({ cohort_id: cohort, ...m })) });
+    for (const m of all.filter(m => m.id)) await adminDb(`print_memos?id=eq.${m.id}`, { method: 'PATCH', body: { teams: m.teams } });
+    localStorage.removeItem(PR_MEMO_OLD_KEY);
+    return all.length > 0;
 }
 
-// 저장하지 못하면(용량 · 비공개 창) false. 화면에는 남아 있으니 그 사실만 알린다.
-function savePrintMemos() {
-    const dates = Object.keys(prMemoStore).filter(d => prMemoStore[d].length).sort().slice(-PR_MEMO_KEEP);
-    prMemoStore = Object.fromEntries(dates.map(d => [d, prMemoStore[d]]));
-    try { localStorage.setItem(PR_MEMO_KEY, JSON.stringify(prMemoStore)); return true; }
-    catch { return false; }
-}
-
-loadPrintMemos();
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !prMemoSaving && document.getElementById('printTab')?.classList.contains('active')) loadPrintMemos();
+});
 
 const prMemosNow = () => prMemoStore[prSessionDate] || [];
 
@@ -1650,7 +1676,11 @@ function renderPrintMemos() {
     prMemoToggle.textContent = open ? '✕ 메모 닫기' : '📝 메모 넣기 ▾';
     prMemoToggle.setAttribute('aria-expanded', String(open));
     const withMemo = teams.filter(t => now.some(m => m.teams.includes(t))).length;
-    document.getElementById('prMemoCount').textContent = now.length ? `${now.length}개 · ${withMemo}개 조` : '';
+    // 못 읽었으면 패널이 닫혀 있어도 보여야 한다 — 메모 없는 종이가 말없이 나가면 안 된다
+    const count = document.getElementById('prMemoCount');
+    count.textContent = prMemoError ? `⚠️ ${prMemoError}`
+        : prMemoError === '' ? '메모 불러오는 중…' : now.length ? `${now.length}개 · ${withMemo}개 조` : '';
+    count.classList.toggle('fail', !!prMemoError);
 
     // 고치던 메모가 사라졌으면(주차를 바꿨다) 새 메모로 돌아간다
     if (prMemoEditing && !now.some(m => m.id === prMemoEditing)) prMemoEndEdit();
@@ -1700,12 +1730,32 @@ function prMemoShowSel() {
 
 prMemoPick?.addEventListener('click', () => { prMemoTeamRow.hidden = !prMemoTeamRow.hidden; prMemoShowSel(); });
 
-// 목록이 바뀐 뒤 한 번에: 저장하고, 종이를 다시 그리고, 무엇을 했는지 알린다
-function prMemoCommit(msg) {
-    const saved = savePrintMemos();
-    renderPrintPreview();
-    prMemoSay(msg + (saved ? '' : ' (이 브라우저에 저장하지 못했습니다. 새로고침하면 사라집니다)'));
+// DB 에 쓰고, 다시 읽어 종이를 그리고, 무엇을 했는지 알린다.
+//   work — 아래 prMemoAdd · prMemoPatch · prMemoDrop 을 부르는 일. 실패하면 쓰던 글은 그대로 둔다
+//   sent — 쓰는 칸에서 보낸 글. 저장하는 사이에 새로 쓰기 시작했으면 비우지 않는다
+async function prMemoWrite(msg, work, sent = null) {
+    if (prMemoSaving) return;
+    prMemoSaving = true;
+    prMemoSay('저장하는 중…');
+    try {
+        await work();
+        if (sent !== null) { if (prMemoText.value.trim() === sent) prMemoEndEdit(); else prMemoEditing = null; }
+    } catch (e) {
+        msg = e.changed || e.duplicate ? '그 사이 다른 곳에서 바뀐 메모입니다. 새로 불러왔으니 확인하고 다시 눌러 주세요.'
+            : `⚠️ 저장하지 못했습니다 — ${e.message}.`;
+    }
+    await loadPrintMemos();
+    prMemoSaving = false;
+    prMemoSay(msg);
 }
+const prMemoAdd = (list) => adminDb('print_memos', { method: 'POST', body: list.map(m => ({ cohort_id: getCohortId(), session_date: m.date, body: m.text, place: m.place, teams: m.teams })) });
+// 읽어 온 뒤로 바뀌지 않았을 때만 고치고 지운다. 한 줄도 안 걸리면 다른 곳에서 먼저 손댄 것이다
+const prMemoAt = async (m, opt) => {
+    const hit = await adminDb(`print_memos?id=eq.${m.id}&updated_at=eq.${encodeURIComponent(m.at)}`, opt);
+    if (!hit.length) throw Object.assign(new Error('changed'), { changed: true });
+};
+const prMemoPatch = (m, body) => prMemoAt(m, { method: 'PATCH', body });
+const prMemoDrop  = (m) => prMemoAt(m, { method: 'DELETE' });
 
 prMemoToggle?.addEventListener('click', () => {
     prMemoPanel.hidden = !prMemoPanel.hidden;
@@ -1748,9 +1798,10 @@ prMemoList?.addEventListener('click', (e) => {
     }
     const where = prMemoTeamsLabel(memo.teams);
     if (!confirm(`이 메모를 지웁니다 (${where}).\n\n${memo.text}`)) return;
-    prMemoStore[prSessionDate] = prMemosNow().filter(m => m !== memo);
-    if (prMemoEditing === memo.id) prMemoEndEdit();
-    prMemoCommit(`지웠습니다 (${where}).`);
+    prMemoWrite(`지웠습니다 (${where}).`, async () => {
+        await prMemoDrop(memo);
+        if (prMemoEditing === memo.id) prMemoEndEdit();
+    });
 });
 
 prMemoCancel?.addEventListener('click', () => {
@@ -1767,7 +1818,7 @@ prMemoApply?.addEventListener('click', () => {
     if (!prSessionDate) return;
 
     const place = document.querySelector('input[name="prMemoPlace"]:checked')?.value === 'tutor' ? 'tutor' : 'note';
-    const list = prMemoStore[prSessionDate] || (prMemoStore[prSessionDate] = []);
+    const date = prSessionDate, list = prMemosNow();
     const editing = list.find(m => m.id === prMemoEditing);
     const same = list.find(m => m !== editing && m.text === text && m.place === place);
 
@@ -1775,35 +1826,37 @@ prMemoApply?.addEventListener('click', () => {
     const noTutor = place === 'tutor' ? teams.filter(t => prTutorIndex(getTeamMembers(t)) < 0) : [];
     const moved = noTutor.length ? ` 튜터가 없는 ${prMemoTeamsLabel(noTutor)}는 특이사항에 넣었습니다.` : '';
 
-    let done;
+    let done, work;
     if (same) {
         // 같은 줄이 둘 생기지 않게 있던 메모에 조를 합친다 (고치다가 같아진 때도)
-        same.teams = [...new Set([...same.teams, ...teams])];
-        if (editing) list.splice(list.indexOf(editing), 1);
-        done = `같은 메모가 있어 합쳤습니다 (${prMemoTeamsLabel(same.teams)}).`;
+        const all = [...new Set([...same.teams, ...teams])];
+        done = `같은 메모가 있어 합쳤습니다 (${prMemoTeamsLabel(all)}).`;
+        work = async () => { await prMemoPatch(same, { teams: all }); if (editing) await prMemoDrop(editing); };
     } else if (editing) {
         // 지금 명단에 없는 조는 건드리지 않는다 — 화면에 안 보이는 것을 말없이 빼지 않는다
         const gone = editing.teams.filter(t => !getTeams().includes(t));
-        Object.assign(editing, { text, place, teams: [...teams, ...gone] });
         done = `고쳤습니다 (${prMemoTeamsLabel(teams)}).`;
+        work = () => prMemoPatch(editing, { body: text, place, teams: [...teams, ...gone] });
     } else {
-        list.push({ id: prMemoNewId(), text, place, teams });
         done = `넣었습니다 (${prMemoTeamsLabel(teams)}).`;
+        work = () => prMemoAdd([{ date, text, place, teams }]);
     }
-    prMemoEndEdit();
-    prMemoCommit(done + moved);
+    prMemoWrite(done + moved, work, text);
 });
 
 prMemoImport?.addEventListener('click', () => {
-    const from = prMemoImportFrom();
+    const from = prMemoImportFrom(), date = prSessionDate;
     if (!from) return;
-    const list = prMemoStore[prSessionDate] || (prMemoStore[prSessionDate] = []);
+    const now = prMemosNow(), fresh = [], more = [];
     for (const m of prMemoStore[from]) {
-        const same = list.find(x => x.text === m.text && x.place === m.place);
-        if (same) same.teams = [...new Set([...same.teams, ...m.teams])];
-        else list.push({ ...m, id: prMemoNewId(), teams: [...m.teams] });
+        const same = now.find(x => x.text === m.text && x.place === m.place);
+        if (!same) fresh.push({ ...m, date });
+        else if (m.teams.some(t => !same.teams.includes(t))) more.push([same, [...new Set([...same.teams, ...m.teams])]]);
     }
-    prMemoCommit(`${prMemoDay(from)} 메모를 가져왔습니다.`);
+    prMemoWrite(`${prMemoDay(from)} 메모를 가져왔습니다.`, async () => {
+        if (fresh.length) await prMemoAdd(fresh);
+        for (const [m, teams] of more) await prMemoPatch(m, { teams });
+    });
 });
 
 // 고른 글자를 굵게 / 고른 줄을 글머리표로 (다시 누르면 뗀다)
@@ -2113,6 +2166,7 @@ function prPreparePrint() {
 }
 
 document.getElementById('prPrintBtn')?.addEventListener('click', () => {
+    if (prMemoError !== null && !confirm(`${prMemoError || '메모를 아직 불러오는 중입니다.'}\n\n지금 화면에 보이는 대로 인쇄할까요?`)) return;
     if (prPreparePrint() === 0) { alert('출력할 장이 없습니다. 체크를 하나 이상 켜세요.'); return; }
     window.print();
 });

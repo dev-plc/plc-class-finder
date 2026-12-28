@@ -4,7 +4,7 @@
 // 관리자인지는 DB 의 is_admin() 이 정한다 (supabase/admin_auth.sql). 무엇을 막으려면 서버 쪽이 그것을 봐야 한다.
 //
 // 계정 · 비밀번호는 Supabase 대시보드(Authentication → Users)에만 있다. 코드 · 문서 · 채팅에 적지 않는다.
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js?v=148';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js?v=149';
 
 const AUTH = `${SUPABASE_URL}/auth/v1`;
 const SESSION_KEY = 'plc_admin_session_v1';     // sessionStorage — 탭을 닫으면 로그아웃
@@ -85,6 +85,34 @@ export async function getAdminToken() {
         return null;
     })();
     return refreshing;
+}
+
+/**
+ * 관리자 토큰으로 DB 를 부른다. 막는 것은 표의 정책(is_admin)이지 이 함수가 아니다.
+ * 실패하면 화면에 그대로 보여도 되는 문구로 던진다. 이미 있는 값과 겹치면 err.duplicate.
+ * @returns {Promise<object[]>} 읽은 줄 · 넣거나 고치거나 지운 줄 (조건에 안 걸렸으면 빈 배열)
+ */
+export async function adminDb(path, { method = 'GET', body } = {}) {
+    const again = '로그인이 끝났습니다. 다시 로그인해 주세요';
+    const token = await getAdminToken();
+    if (!token) throw new Error(hasAdminSession() ? '서버에 연결하지 못했습니다' : again);
+    let res;
+    try {
+        res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+            method,
+            headers: {
+                apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}`,
+                ...(body ? { 'Content-Type': 'application/json' } : {}),
+                ...(method === 'GET' ? {} : { Prefer: 'return=representation' }),
+            },
+            body: body && JSON.stringify(body),
+        });
+    } catch { throw new Error('서버에 연결하지 못했습니다'); }
+    if (res.ok) return res.json();
+    const said = await res.json().catch(() => null);
+    const err = new Error([401, 403].includes(res.status) ? again : `서버 오류 ${res.status}`);
+    err.duplicate = said?.code === '23505';
+    throw err;
 }
 
 /** @returns {Promise<'ok' | 'denied' | 'unknown'>} denied = 서버가 아니라고 했다 · unknown = 물어보지 못했다 */
