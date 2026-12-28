@@ -1,5 +1,5 @@
 // 데이터 계층. 백엔드(Supabase)는 이 모듈 안에만 있다.
-import { adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=146';
+import { adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=147';
 import {
     ensureLoaded,
     getMembers,
@@ -22,11 +22,11 @@ import {
     isTutorRole,
     getOnsite,
     getOnsiteGuests,
-} from './scripts/members-data.js?v=146';
-import { matches as hangulMatches } from './scripts/hangul.js?v=146';
-import { registerServiceWorker } from './scripts/sw-update.js?v=146';
-import { createOnsiteAdmin } from './scripts/onsite.js?v=146';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=146';
+} from './scripts/members-data.js?v=147';
+import { matches as hangulMatches } from './scripts/hangul.js?v=147';
+import { registerServiceWorker } from './scripts/sw-update.js?v=147';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=147';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=147';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -34,7 +34,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=146';
+} from './scripts/attendance-matrix.js?v=147';
 
 // 로그인 확인. 세션이 없으면 바로 내보내고, 있으면 아직 관리자인지 서버에 묻는다.
 // 연결이 안 돼 모를 때(unknown)는 내보내지 않는다 — 잠깐 끊긴 것으로 작업을 잃게 하지 않는다.
@@ -1509,6 +1509,8 @@ const prMemoList   = document.getElementById('prMemoList');
 const prMemoText   = document.getElementById('prMemoText');
 const prMemoTeamsBox = document.getElementById('prMemoTeams');
 const prMemoAll    = document.getElementById('prMemoAll');
+const prMemoPick   = document.getElementById('prMemoPick');
+const prMemoTeamRow = document.getElementById('prMemoTeamRow');
 const prMemoApply  = document.getElementById('prMemoApply');
 const prMemoCancel = document.getElementById('prMemoCancel');
 const prMemoImport = document.getElementById('prMemoImport');
@@ -1656,14 +1658,11 @@ function renderPrintMemos() {
 
     prMemoList.innerHTML = now.length ? now.map(m => `
         <li class="pr-memo-item${m.id === prMemoEditing ? ' editing' : ''}" data-memo="${escapeHtml(m.id)}">
-            <div class="pr-memo-item-text">${prMemoHtml(m.text)}</div>
-            <div class="pr-memo-item-foot">
-                <span class="pr-memo-help">${m.place === 'tutor' ? '튜터 줄' : '특이사항'} · ${escapeHtml(prMemoTeamsLabel(m.teams))}</span>
-                <button type="button" class="pr-sub-btn pr-memo-small" data-memo-act="edit">수정</button>
-                <button type="button" class="pr-sub-btn pr-memo-small" data-memo-act="delete">삭제</button>
-            </div>
-        </li>`).join('')
-        : '<li class="pr-memo-help">아직 없습니다. 글을 쓰고 넣을 조를 고른 뒤 추가하세요.</li>';
+            <div class="pr-memo-item-text" title="${escapeHtml(m.text)}">${prMemoHtml(m.text)}</div>
+            <span class="pr-memo-help">${m.place === 'tutor' ? '튜터 줄' : '특이사항'} · ${escapeHtml(prMemoTeamsLabel(m.teams))}</span>
+            <button type="button" class="pr-sub-btn pr-memo-small" data-memo-act="edit">수정</button>
+            <button type="button" class="pr-sub-btn pr-memo-small" data-memo-act="delete">삭제</button>
+        </li>`).join('') : '';
 
     const from = prMemoImportFrom();
     prMemoImport.hidden = !from;
@@ -1679,7 +1678,7 @@ function renderPrintMemos() {
     const editing = !!prMemoEditing;
     document.getElementById('prMemoEditor').classList.toggle('editing', editing);
     document.getElementById('prMemoEditorTitle').textContent = editing ? '메모 고치기' : '새 메모';
-    prMemoApply.textContent = editing ? '고친 내용 저장' : '메모 추가';
+    prMemoApply.textContent = editing ? '저장' : '메모 추가';
     prMemoCancel.hidden = !editing;
 
     const sel = new Set(prMemoSelected());
@@ -1688,9 +1687,18 @@ function renderPrintMemos() {
         return `<label class="pr-chip pr-memo-team"><input type="checkbox" autocomplete="off" data-memo-team="${escapeHtml(t)}"${sel.has(t) ? ' checked' : ''}>
             <span>${escapeHtml(t)}${n ? ` <small title="메모 ${n}개">📝${n > 1 ? n : ''}</small>` : ''}</span></label>`;
     }).join('');
-    prMemoAll.textContent = sel.size === teams.length ? '전체 해제' : '전체 선택';
-    document.getElementById('prMemoSelCount').textContent = `${sel.size}개 조 선택`;
+    prMemoShowSel();
 }
+
+// 고른 조를 접힌 버튼에 말로 보여 준다. 펼치지 않아도 어디에 들어가는지 알 수 있어야 한다.
+function prMemoShowSel() {
+    const teams = prMemoSelected(), open = !prMemoTeamRow.hidden;
+    prMemoAll.textContent = teams.length === getTeams().length ? '전체 해제' : '전체 선택';
+    prMemoPick.textContent = (teams.length ? prMemoTeamsLabel(teams) : '고르세요') + (open ? ' ▴' : ' ▾');
+    prMemoPick.setAttribute('aria-expanded', String(open));
+}
+
+prMemoPick?.addEventListener('click', () => { prMemoTeamRow.hidden = !prMemoTeamRow.hidden; prMemoShowSel(); });
 
 // 목록이 바뀐 뒤 한 번에: 저장하고, 종이를 다시 그리고, 무엇을 했는지 알린다
 function prMemoCommit(msg) {
@@ -1706,14 +1714,16 @@ prMemoToggle?.addEventListener('click', () => {
     if (!prMemoPanel.hidden) prMemoText?.focus();
 });
 
+// 새로 쓰기 시작하면 앞 메모를 넣었다는 말은 지운다
+prMemoText?.addEventListener('input', () => prMemoSay(''));
+
 prMemoTeamsBox?.addEventListener('change', (e) => {
     const box = e.target.closest('[data-memo-team]');
     if (!box) return;
     // 누를 때마다 다시 그리면 키보드로 고르던 자리를 잃는다. 숫자와 버튼만 맞춘다.
     prMemoSel = new Set(prMemoSelected());
     if (box.checked) prMemoSel.add(box.dataset.memoTeam); else prMemoSel.delete(box.dataset.memoTeam);
-    prMemoAll.textContent = prMemoSel.size === getTeams().length ? '전체 해제' : '전체 선택';
-    document.getElementById('prMemoSelCount').textContent = `${prMemoSel.size}개 조 선택`;
+    prMemoShowSel();
 });
 
 prMemoAll?.addEventListener('click', () => {
@@ -1753,7 +1763,7 @@ prMemoApply?.addEventListener('click', () => {
     const text = prMemoText.value.trim().slice(0, PR_MEMO_MAX);
     const teams = prMemoSelected();
     if (!text) { prMemoSay('메모를 먼저 적어 주세요.'); prMemoText.focus(); return; }
-    if (!teams.length) { prMemoSay('넣을 조를 하나 이상 골라 주세요.'); return; }
+    if (!teams.length) { prMemoTeamRow.hidden = false; prMemoShowSel(); prMemoSay('넣을 조를 하나 이상 골라 주세요.'); return; }
     if (!prSessionDate) return;
 
     const place = document.querySelector('input[name="prMemoPlace"]:checked')?.value === 'tutor' ? 'tutor' : 'note';
