@@ -1,5 +1,5 @@
 // 데이터 계층 (Phase A: GAS, Phase C: Supabase 예정)
-import { adminSignIn } from './scripts/admin-auth.js?v=149';
+import { adminSignIn } from './scripts/admin-auth.js?v=150';
 import {
     ensureLoaded,
     refresh,
@@ -30,10 +30,12 @@ import {
     isOnlineLocation,
     getOnsite,
     getHostTeams,
+    hasKimbap,
     MODULE_VERSION,
-} from './scripts/members-data.js?v=149';
-import { registerServiceWorker } from './scripts/sw-update.js?v=149';
-import { createOnsiteGuests } from './scripts/onsite.js?v=149';
+} from './scripts/members-data.js?v=150';
+import { registerServiceWorker } from './scripts/sw-update.js?v=150';
+import { createOnsiteGuests } from './scripts/onsite.js?v=150';
+import { createKimbapTutor } from './scripts/kimbap.js?v=150';
 // 조별 전체 출석표. 관리자 화면과 같은 코드를 쓴다 —
 // 한때 admin.js 가 세션명 정규화를 자기 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -42,7 +44,7 @@ import {
     classifyStatus,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=149';
+} from './scripts/attendance-matrix.js?v=150';
 
 // 어느 버전이 돌고 있는지 한눈에. 캐시가 옛 파일을 내주면 여기서 바로 드러난다.
 // 손으로 적지 않는다 — v62 에 멈춰 있는 걸 v72 에서야 발견했다.
@@ -269,7 +271,8 @@ function displayResult(member) {
         toggleRow(onsiteEl?.closest('.info-row'), [hostTeam, hostAt].filter(Boolean).join(' · '), onsiteEl);
 
         const lunchStatus = (member.lunch && String(member.lunch).trim().toUpperCase() === 'O') ? 'O' : 'X';
-        toggleRow(lunchRow, lunchStatus, elements.resultLunch);
+        // 다가오는 수업 것이다. 어느 날인지 같이 적는다
+        toggleRow(lunchRow, member.lunchDate ? `${lunchStatus} (${member.lunchDate})` : lunchStatus, elements.resultLunch);
 
         // 텔레그램 안내방 행 helper
         function ensureTelegramRow(rowId, labelText, link, btnText) {
@@ -370,7 +373,7 @@ function displayResult(member) {
         if (isTutor && member.team && memberListContainer) {
             const teamMembers = getTeamMembers(member.team);
             renderTeamMembers(teamMembers, member.team, member.role);
-        }
+        } else kimbap.show('');
 
         elements.resultContainer.style.display = 'block';
         elements.resultContainer.scrollIntoView({ behavior: 'smooth' });
@@ -1034,11 +1037,8 @@ function renderTeamMembers(members, teamName, role) {
     const sortedMembers = members;   // 시트 순서 그대로 (위 주석 참고)
 
     const sessionKey = currentSessionKey();
-    listElement.innerHTML = sortedMembers.map((m, index) => {
-        const borderStyle = index === 0
-            ? "border-top: 1px dashed #ddd;"
-            : "border-top: 1px solid #eee;";
-        const lunchIcon = (m.lunch && m.lunch.toUpperCase() === 'O') ? '<span style="margin-left:4px;" title="김밥 대상자">🍙</span>' : '';
+    const lunchDate = teamSessionDate || getCurrentSessionDate();
+    listElement.innerHTML = sortedMembers.map(m => {
         const attendanceRaw = attendanceOf(m, sessionKey);
         const isChecked = attendanceRaw === 'O' ? 'checked' : '';
 
@@ -1049,34 +1049,37 @@ function renderTeamMembers(members, teamName, role) {
         // (attTargetStatus). 체크 안 된 채로 보여 준다 — 체크해 두면 안 온 사람까지 온 것이 된다.
         // 한때 체크를 풀면 X 로 저장돼 이수자가 결석이 된 사고가 있었다.
         const locked = (attendanceRaw === '과제' || attendanceRaw === '-');
-        const mark = attendanceRaw === '과제' ? ' <span title="결석 — 과제·소감문 제출. 시트에서만 고칩니다" style="color:#b45309;">과제</span>'
-            : attendanceRaw === '◎' ? ' <span title="지난 기수에 이수했습니다. 오셨으면 체크하세요 — 안 오셨으면 ◎ 그대로 둡니다" style="color:#7c3aed;">◎ <small>지난 기수 이수</small></span>'
-                   : attendanceRaw === '-' ? ' <span title="집계 제외 — 시트에서만 고칩니다" style="color:#888;">−</span>' : '';
+        const mark = attendanceRaw === '과제' ? '<em class="hw" title="결석 — 과제·소감문 제출. 시트에서만 고칩니다">과제</em>'
+            : attendanceRaw === '◎' ? '<em class="carry" title="지난 기수에 이수했습니다. 오셨으면 체크하세요 — 안 오셨으면 ◎ 그대로 둡니다">◎ 지난 기수 이수</em>'
+                   : attendanceRaw === '-' ? '<em title="집계 제외 — 시트에서만 고칩니다">− 수업 없음</em>' : '';
+        const lunch = hasKimbap(m, lunchDate) ? `<em title="이 수업 김밥을 신청하신 분">🍙 ${sessionKey}</em>` : '';
 
+        // 오른쪽 칸(data-kb)과 그 아래 날 고르는 칸은 scripts/kimbap.js 가 그린다.
+        // 체크 칸과 따로 그려야 김밥을 누를 때 저장 안 한 출석 체크가 풀리지 않는다.
         return `
-            <label class="team-member-item" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 8px; ${borderStyle} cursor: pointer;">
-                <div style="display: flex; align-items: center; gap: 10px;">
-                    <input type="checkbox" ${isChecked} class="attendance-check"${locked ? ' disabled' : ''}
-                        data-name="${m.name}" data-phone="${m.phone}"
-                        data-initial-status="${attendanceRaw}"${locked ? ' data-locked="1"' : ''}
-                        style="width: 18px; height: 18px; cursor: ${locked ? 'not-allowed' : 'pointer'};">
-                    <span style="font-weight: bold; font-size: 15px; color: var(--text-color);">
-                        ${m.name}(${m.phone}) ${lunchIcon}${mark}
-                    </span>
-                </div>
-                <span style="font-size: 11px; color: #666; background: #f0f0f0; padding: 2px 6px; border-radius: 4px;">
-                    ${m.role || '조원'}
-                </span>
-            </label>
-        `;
+            <div class="tm-row"><label class="team-member-item">
+                <input type="checkbox" ${isChecked} class="attendance-check"${locked ? ' disabled' : ''}
+                    data-name="${escHtml(m.name)}" data-phone="${escHtml(m.phone)}"
+                    data-initial-status="${attendanceRaw}"${locked ? ' data-locked="1"' : ''}>
+                <span class="tm-who"><b>${escHtml(m.name)}</b><small>${[escHtml(m.phone), escHtml(m.role), mark, lunch].filter(Boolean).join(' · ')}</small></span>
+            </label><div class="tm-kb" data-kb="${m._uuid}"></div></div>
+            <div class="kb-pick" data-kb-pick="${m._uuid}" hidden></div>`;
     }).join('');
+    document.getElementById('teamHeadAtt').textContent = `출석${sessionKey ? ` · ${sessionKey}` : ''}`;
 
+    kimbap.show(teamName);
     guests.show(teamName, teamSessionDate || getCurrentSessionDate());
     setupAttendanceSaveBar();
 }
 
 // 조원 명단 아래 '온라인에서 오신 분' (scripts/onsite.js)
 const guests = createOnsiteGuests(document.getElementById('onsiteGuests'), refreshSaveBar);
+
+// 다음 달 김밥 신청 (scripts/kimbap.js). 출석과 칸도 저장 단추도 따로다
+const kimbap = createKimbapTutor({
+    banner: document.getElementById('kimbapBanner'), card: document.getElementById('kimbapCard'),
+    box: document.getElementById('teamBox'), head: document.getElementById('kimbapHead'), foot: document.getElementById('kimbapFoot'),
+});
 
 // ============================================================================
 // 출석 일괄 저장 (체크 후 버튼으로 반영)
@@ -1129,9 +1132,9 @@ function refreshSaveBar() {
     // 체크 안 한 사람이 결석으로 들어간다는 걸 알 수 있어야 한다.
     info.textContent = `출석 ${checkedCount} · 결석 ${absentCount}` + (carryCount ? ` · ◎ ${carryCount}` : '')
         + (guestCount ? ` · 온라인에서 ${guestCount}` : '')
-        + (changes ? ` · 저장할 것 ${changes}건` : '');
+        + (changes ? ` · 저장할 것 ${changes}건` : ' · 바뀐 것 없음');
     btn.disabled = changes === 0;
-    btn.textContent = changes === 0 ? '변경 사항 없음' : `출석 반영 (${changes}건)`;
+    btn.textContent = changes === 0 ? '출석 저장' : `출석 저장 (${changes}건)`;
     bar.classList.toggle('has-changes', changes > 0);
 }
 
@@ -1185,6 +1188,7 @@ async function saveAttendanceBatch() {
     }
 
     const fromCarry = changed.some(cb => cb.dataset.initialStatus === '◎');
+    const kimbapSay = kimbap.pending() ? '김밥은 아직 저장 전입니다' : '';
     if (success && (heldBack.length || fromCarry) && currentRenderedTeam) {
         // 시트에서 먼저 바뀌었거나 ◎ 로 남은 사람이 있다 — 그 칸은 데이터 계층이 시트 값으로 바꿔 두었다.
         // 체크 상태를 그 값으로 다시 그려야 화면과 시트가 맞는다. ◎ → O 도 이름 옆 ◎ 를 떼려면 다시 그린다.
@@ -1192,7 +1196,7 @@ async function saveAttendanceBatch() {
                           currentRenderedTeam.name, currentRenderedTeam.role);
         const msg = document.getElementById('attendanceSaveInfo');
         if (msg) {
-            msg.textContent = `✅ ${[`${updated ?? 0}건 저장`, heldNote, guestSay].filter(Boolean).join(' · ')}`;
+            msg.textContent = `✅ ${[`${updated ?? 0}건 저장`, heldNote, guestSay, kimbapSay].filter(Boolean).join(' · ')}`;
         }
         return;
     }
@@ -1205,7 +1209,7 @@ async function saveAttendanceBatch() {
             cb.dataset.initialStatus = attTargetStatus(cb);
         });
         if (info) {
-            info.textContent = '✅ ' + [changed.length ? `${session ? session + ' ' : ''}${updated ?? entries.length}건 저장 완료` : '', guestSay].filter(Boolean).join(' · ');
+            info.textContent = '✅ ' + [changed.length ? `${session ? session + ' ' : ''}${updated ?? entries.length}건 저장 완료` : '', guestSay, kimbapSay].filter(Boolean).join(' · ');
         }
         if (!guest.success) { refreshSaveBar(); return; }
         // 요약 카드 갱신
@@ -1276,14 +1280,13 @@ let currentRenderedTeam = null; // 현재 표시 중인 조 (요약 카드 갱�
 
 // 요약 카드만 재렌더 (체크박스 리스트는 그대로 유지)
 function renderTeamSummary(summaryEl, members) {
-    const upper = (v) => String(v || '').trim().toUpperCase();
-    const key = currentSessionKey();
+    const key = currentSessionKey(), date = teamSessionDate || getCurrentSessionDate();
     // ◎(지난 기수 이수)는 이번에 온 것이 아니라 따로 센다 — 왔으면 O 로 바뀐다. 아래 저장줄과 같은 셈이다.
     const presentCount = members.filter(m => attendanceOf(m, key) === 'O').length;
     const carryCount   = members.filter(m => attendanceOf(m, key) === '◎').length;
     // 아직 안 찍은 사람을 결석으로 세지 않는다. 결석은 X 로 기록된 것만.
     const absentCount  = members.filter(m => attendanceOf(m, key) === 'X').length;
-    const kimbapCount  = members.filter(m => upper(m.lunch) === 'O').length;
+    const kimbapCount  = members.filter(m => hasKimbap(m, date)).length;   // 고른 주차의 것
     summaryEl.innerHTML = `
         <div class="stat">
             <div class="stat-value">${members.length}</div>
@@ -1439,7 +1442,7 @@ function initEventListeners() {
                 // ?x=1 처럼 고정값을 쓰면 안 된다 — 그 주소도 곧 캐시된다.
                 // 배포마다 숫자가 바뀌어야 매번 새 주소가 된다.
                 // (아래 ?v= 는 버전 올릴 때 나머지와 함께 자동으로 바뀐다)
-                window.location.href = 'admin.html?v=149';
+                window.location.href = 'admin.html?v=150';
             } else if (errorElement) {
                 errorElement.style.display = 'block';
                 errorElement.textContent = message;

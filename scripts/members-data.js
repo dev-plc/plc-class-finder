@@ -11,9 +11,9 @@
 // 읽기만 Supabase 에서 바로 한다 (빠르다). 쓰기는 반드시 GAS 를 거친다 —
 // 앱이 DB 를 직접 쓰면 시트와 두 곳에서 쓰는 꼴이 되어 반드시 어긋난다.
 
-import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=149';
+import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=150';
 
-export const MODULE_VERSION = 'members-data v64';
+export const MODULE_VERSION = 'members-data v65';
 
 // 보충 인정 한도. supabase/views.sql 의 makeup_limit() 과 같은 값이어야 한다.
 export const MAKEUP_LIMIT = 3;
@@ -37,7 +37,7 @@ export function isTutorRole(role) {
 // ============================================================================
 // localStorage 키 버전. 저장하는 데이터의 모양이 바뀌면 올린다.
 // (올리지 않으면 옛 모양이 캐시에서 그대로 나와 화면이 안 바뀐다)
-const CACHE_VERSION = 37;
+const CACHE_VERSION = 38;
 const CK = {
   members:     `plc_members_v${CACHE_VERSION}`,
   locationMap: `plc_location_map_v${CACHE_VERSION}`,
@@ -71,6 +71,9 @@ const state = {
   makeup: {},        // { uuid: { '교리8': {counted, attStatus, date}, ... } }
   // 온라인 → 현장. hosts: { uuid: '새A' } 기억해 둔 현장조 · visits: { uuid: { 'YYYY-MM-DD': {team, planned, attended} } }
   onsite: { hosts: {}, visits: {} },
+  // 김밥 신청 기간 · 조별 제출 · 안내 메모. 캐시에 두지 않는다 — 어제 열려 있던 것이 오늘도 열린 것처럼 보인다.
+  // null 이면 아직 못 받았다
+  signup: null,      // { months: [v_kimbap_window 줄], teams: [kimbap_submissions 줄], notices: [{id, body}] }
   loaded: false,
 };
 const subscribers = new Set();
@@ -236,7 +239,7 @@ async function fetchFromServer(cohortId) {
   const enc = encodeURIComponent(cohortId);
 
   const [members, sessions, attendance, kimbap, homework, teamLinks, locationMaps,
-         progress, needHomework, makeup, hosts, visits] =
+         progress, needHomework, makeup, hosts, visits, signup] =
     await Promise.all([
       // 행 수가 늘어나는 것은 전부 나눠 받는다 (아래 order 는 페이징에 필수)
       //
@@ -275,6 +278,7 @@ async function fetchFromServer(cohortId) {
       sbSelectAll(`onsite_hosts?select=member_id,host_team&cohort_id=eq.${enc}&order=member_id`).catch(() => null),
       sbSelectAll(`onsite_visits?select=member_id,session_date,host_team,planned,attended&cohort_id=eq.${enc}` +
                   `&order=member_id,session_date`).catch(() => null),
+      fetchSignup(cohortId).catch(() => null),
     ]);
 
   // 출결을 member_id → (session_date → status) 로 정리
@@ -299,21 +303,7 @@ async function fetchFromServer(cohortId) {
     };
   }
 
-  // 김밥 대상자 여부.
-  //
-  // 신청 내역(kimbap_signups)이 원본이다. 아직 내역이 없는 기수라면
-  // 시트 명단의 1·2차 칸으로 대신한다 — 상세 요약(script.js)이 쓰는
-  // 순서와 같아야 위아래가 어긋나지 않는다.
-  //
-  // GAS → Supabase 로 옮길 때 이 필드가 통째로 빠져서,
-  // 모달 상단 김밥 칸·조원 목록 🍙·통계 인원이 모두 조용히 죽어 있었다.
-  for (const row of rows) {
-    const detail = kimbapMap[row.id];
-    const applied = detail
-      ? Object.values(detail).some(v => v.applied === 1)
-      : ['김밥1차', '김밥2차'].some(k => String(row[k]).trim().toUpperCase() === 'O');
-    row.lunch = applied ? 'O' : 'X';
-  }
+  markLunch(rows, kimbapMap, sessions);
 
   const homeworkMap = {};
   for (const h of homework) {
@@ -358,8 +348,55 @@ async function fetchFromServer(cohortId) {
     needHomework: needHomeworkMap,
     makeup: makeupMap,
     onsite: hosts && visits ? indexOnsite(hosts, visits) : null,
+    signup,
   };
 }
+
+// 김밥 신청 기간 · 조별 제출 · 안내 메모 (supabase/kimbap_signup.sql).
+// 기간은 DB 가 정해 준 것을 그대로 쓴다. 여기서 달력을 다시 계산하면 화면은 열렸는데 저장은 거절되는 날이 생긴다.
+async function fetchSignup(cohortId) {
+  const [months, teams, notices] = await Promise.all([
+    sbSelect('v_kimbap_window?select=*&order=month'),
+    sbSelectAll(`kimbap_submissions?select=month,team,weeks,applied_count,by_admin,submitted_at` +
+                `&cohort_id=eq.${encodeURIComponent(cohortId)}&order=month,team`),
+    sbSelect('v_kimbap_notices?select=id,body&order=created_at,id'),
+  ]);
+  return { months: months.filter(m => m.cohort_id === cohortId), teams, notices };
+}
+
+/** 그 주차에 김밥을 신청했나 */
+function lunchOn(detail, session) {
+  return !!session && detail?.[session.label_norm]?.applied === 1;
+}
+
+const isoToday = () => {
+  const t = new Date();
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+};
+
+// 김밥 대상자 여부 (row.lunch) — **다가오는 수업**(오늘 포함) 것이다. 남은 수업이 없으면 마지막 수업.
+//
+// 한때 '한 번이라도 신청했으면 O' 였다. 9월만 드신 분이 12월까지 O 로 떠서
+// 조별 '김밥 N개' 가 준비할 수량과 맞지 않았다. 어느 수업 것인지는 row.lunchDate 가 말한다.
+//
+// 신청 내역(kimbap_signups)이 원본이다. 아직 내역이 없는 기수라면
+// 시트 명단의 1·2차 칸으로 대신한다 — 상세 요약(script.js)이 쓰는
+// 순서와 같아야 위아래가 어긋나지 않는다.
+//
+// GAS → Supabase 로 옮길 때 이 필드가 통째로 빠져서,
+// 모달 상단 김밥 칸·조원 목록 🍙·통계 인원이 모두 조용히 죽어 있었다.
+function markLunch(rows, kimbapMap, sessions) {
+  const real = sessions.filter(s => !isBreak(s)), today = isoToday();
+  const at = real.find(s => s.session_date >= today) || real[real.length - 1];
+  for (const row of rows) {
+    const detail = kimbapMap[row.id];
+    row.lunch = (detail ? lunchOn(detail, at)
+      : ['김밥1차', '김밥2차'].some(k => String(row[k]).trim().toUpperCase() === 'O')) ? 'O' : 'X';
+    row.lunchDate = detail && at ? toMMDD(at.session_date) : '';
+  }
+}
+
+const isBreak = (s) => String(s.label_norm || '').startsWith('휴강');
 
 function indexOnsite(hosts, visits) {
   const out = { hosts: {}, visits: {} };
@@ -381,9 +418,15 @@ export function loadCache() {
 
 export async function refresh() {
   const cohortId = await getActiveCohortId();
-  const previous = state.cohortId;
+  const previous = state.cohortId, saves = kimbapSaves;
   const fresh = await fetchFromServer(cohortId);
   if (!fresh.onsite) fresh.onsite = previous === cohortId ? state.onsite : { hosts: {}, visits: {} };
+  if (!fresh.signup && previous === cohortId) fresh.signup = state.signup;
+  // 받아 오는 사이에 김밥을 저장했으면 방금 저장한 것이 더 새것이다
+  if (saves !== kimbapSaves && previous === cohortId) {
+    fresh.kimbap = state.kimbap; fresh.signup = state.signup;
+    markLunch(fresh.members, fresh.kimbap, fresh.sessions);
+  }
   // fresh 가 모든 데이터 키를 덮으므로 이전 기수 값은 남지 않는다
   Object.assign(state, fresh, { cohortId, loaded: true });
   writeCacheSync();
@@ -918,6 +961,111 @@ export async function saveOnsite(entries, date, from) {
         (res.notFound || []).length ? `${res.notFound.length}명은 시트에서 찾지 못했습니다` : '',
       ].filter(Boolean).join(' · '),
     };
+  } catch (error) {
+    return { success: false, error };
+  }
+}
+
+// ============================================================================
+// 김밥 월 신청 (화면은 scripts/kimbap.js)
+//
+// 원본은 시트 '교육및김밥' 탭이다. 앱 → GAS → 시트에 적고, 같은 값을 DB 사본에 넣는다.
+// 신청 기간 · 안내 메모만 시트에 원본이 없다 — 관리자 화면이 DB 에 바로 쓴다.
+// ============================================================================
+let kimbapSaves = 0;
+
+/**
+ * 신청을 받는 달들. 아직 못 받았으면 null.
+ * days = 그 달 수업 전부(휴강 뺌) · weeks = 그중 받을 주. 나머지 열은 v_kimbap_window 그대로다.
+ */
+export function getKimbapMonths() {
+  if (!state.signup) return null;
+  return state.signup.months.map(w => ({
+    ...w, key: w.month.slice(0, 7), no: Number(w.month.slice(5, 7)),
+    days: state.sessions.filter(s => s.session_date.slice(0, 7) === w.month.slice(0, 7) && !isBreak(s))
+      .map(s => ({ date: s.session_date, label: s.label_norm || '' })),
+  }));
+}
+
+/** 튜터에게 보일 안내 메모. 신청을 받는 동안에만 있다 */
+export const getKimbapNotices = () => state.signup?.notices || [];
+
+/** 그 조가 낸 기록. 받을 주를 다 덮어야 낸 것이다 (나머지 주를 다시 받으면 또 내야 한다) */
+export function getKimbapSubmission(team, w) {
+  const row = state.signup?.teams.find(t => t.team === team && t.month === w.month);
+  return row && w.weeks.every(d => row.weeks.includes(d)) ? row : null;
+}
+
+/** 그 날짜 수업의 김밥을 신청했나 */
+export function hasKimbap(member, date) {
+  return lunchOn(state.kimbap[member?.id], state.sessions.find(s => s.session_date === date));
+}
+
+/** 신청 기간 · 제출 · 메모와 그 달의 신청 내역만 다시 읽는다 (관리자 화면이 탭을 열 때) */
+export async function refreshKimbap(monthKey) {
+  const cohortId = state.cohortId, saves = kimbapSaves;
+  const [signup, rows] = await Promise.all([
+    fetchSignup(cohortId),
+    monthKey ? sbSelectAll(`kimbap_signups?select=member_id,session_label,session_date,applied&cohort_id=eq.${encodeURIComponent(cohortId)}` +
+      `&session_date=gte.${monthKey}-01&session_date=lte.${monthKey}-${lastDay(monthKey)}&order=member_id,session_label`) : [],
+  ]);
+  if (saves !== kimbapSaves || cohortId !== state.cohortId) return;
+  state.signup = signup;
+  const byUuid = new Map(state.members.map(m => [m._uuid, m.id]));
+  for (const k of rows) {
+    const id = byUuid.get(k.member_id);
+    if (id) (state.kimbap[id] ||= {})[k.session_label] = { applied: k.applied ? 1 : 0, date: toMMDD(k.session_date) || '' };
+  }
+  markLunch(state.members, state.kimbap, state.sessions);
+  writeCacheSync();
+}
+const lastDay = (key) => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)), 0).getDate();
+
+/**
+ * @param {object} o
+ * @param {string} o.month 'YYYY-MM'
+ * @param {Array<{memberUuid, weeks?}>} o.people weeks = { 'YYYY-MM-DD': true|false } 바꾼 주만. 없으면 시트 값을 받아 오기만 한다
+ * @param {string} [o.team] 있으면 '이 조가 냈다' 고 적는다
+ * @param {string} [o.token] 관리자 토큰. 없으면 튜터 — 받는 동안 · 받는 주만 된다
+ * @param {string} [o.reason] 관리자가 고칠 때 시트 특이사항에 적을 말
+ */
+export async function saveKimbap({ month, people, team, token, reason }) {
+  const rows = people.map(p => ({ p, row: state.members.find(m => m._uuid === p.memberUuid) })).filter(x => x.row);
+  if (!rows.length) return { success: false, error: new Error('대상 인원을 찾지 못했습니다.') };
+  try {
+    const res = await sbPostGas({
+      action: 'kimbap', month, by: token ? 'admin' : 'tutor',
+      ...(team ? { team } : {}), ...(token ? { token } : {}), ...(reason ? { reason } : {}),
+      entries: rows.map(({ p, row }) => ({ name: row.name, phone: row.phone, ...(p.weeks ? { weeks: p.weeks } : {}) })),
+    }).catch(err => {
+      // v42 까지의 GAS 는 김밥을 받지 않는다
+      if (/아직 앱에서 받지|일치하는 ID|허용되지 않는 출석/.test(err.message)) throw new Error('웹앱(doGet)을 v43 으로 재배포해야 저장됩니다.');
+      throw err;
+    });
+    kimbapSaves++;
+    const label = new Map(state.sessions.map(s => [s.session_date, s.label_norm]));
+    const find = (id) => rows.find(x => normalizeSheetId(x.row.name + x.row.phone) === id)?.row;
+    for (const done of res.people || []) {
+      const row = find(done.id);
+      if (!row) continue;
+      for (const [date, on] of Object.entries(done.weeks || {})) {
+        if (label.get(date)) (state.kimbap[row.id] ||= {})[label.get(date)] = { applied: on ? 1 : 0, date: toMMDD(date) };
+      }
+    }
+    markLunch(state.members, state.kimbap, state.sessions);
+    writeCacheSync();
+    const failed = (res.failed || []).map(f => ({ uuid: find(f.id)?._uuid, name: find(f.id)?.name || f.id, message: f.message }));
+    const w = getKimbapMonths()?.find(x => x.key === month);
+    if (team && !failed.length && !res.dbError && w) {
+      const had = state.signup.teams.find(t => t.team === team && t.month === w.month);
+      state.signup.teams = state.signup.teams.filter(t => t !== had).concat({
+        month: w.month, team, weeks: [...new Set([...(had?.weeks || []), ...w.weeks])], by_admin: !!token,
+        applied_count: rows.filter(({ row }) => w.weeks.some(d => hasKimbap(row, d))).length, submitted_at: new Date().toISOString(),
+      });
+    }
+    // 시트에는 들어갔고 DB 사본만 못 고쳤다. 신청 내역은 정오 동기화가 맞추지만 '낸 조' 표시는 다시 저장해야 남는다
+    if (res.dbError) console.warn('김밥 DB 반영 실패:', res.dbError);
+    return { success: true, changed: res.changed ?? 0, failed, dbLate: !!res.dbError };
   } catch (error) {
     return { success: false, error };
   }

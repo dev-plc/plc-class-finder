@@ -1,5 +1,5 @@
 // 데이터 계층. 백엔드(Supabase)는 이 모듈 안에만 있다.
-import { adminDb, adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=149';
+import { adminDb, adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=150';
 import {
     ensureLoaded,
     getMembers,
@@ -22,11 +22,12 @@ import {
     isTutorRole,
     getOnsite,
     getOnsiteGuests,
-} from './scripts/members-data.js?v=149';
-import { matches as hangulMatches } from './scripts/hangul.js?v=149';
-import { registerServiceWorker } from './scripts/sw-update.js?v=149';
-import { createOnsiteAdmin } from './scripts/onsite.js?v=149';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=149';
+} from './scripts/members-data.js?v=150';
+import { matches as hangulMatches } from './scripts/hangul.js?v=150';
+import { registerServiceWorker } from './scripts/sw-update.js?v=150';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=150';
+import { createKimbapAdmin } from './scripts/kimbap.js?v=150';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=150';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -34,7 +35,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=149';
+} from './scripts/attendance-matrix.js?v=150';
 
 // 로그인 확인. 세션이 없으면 바로 내보내고, 있으면 아직 관리자인지 서버에 묻는다.
 // 연결이 안 돼 모를 때(unknown)는 내보내지 않는다 — 잠깐 끊긴 것으로 작업을 잃게 하지 않는다.
@@ -78,6 +79,8 @@ const teamMembersList = document.getElementById('teamMembersList');
 const teamFilter = document.getElementById('teamFilter');
 const memberFilter = document.getElementById('memberFilter');
 
+const kimbap = createKimbapAdmin(document.getElementById('kimbapPanel'));
+
 // ============================================================================
 // 데이터 로드
 // ============================================================================
@@ -117,6 +120,7 @@ subscribe((event) => {
         renderMembersView();
         initAttendanceTab();
         onsite?.reset();
+        kimbap.reset();
         initPrintTab();
         initAbsenceTab();
         alert(`${event.to} 명단으로 갱신되었습니다.`);
@@ -152,6 +156,7 @@ subscribe((event) => {
         updateAttSummary();
     }
     onsite?.refresh();
+    kimbap.refresh();
 });
 
 // ============================================================================
@@ -218,6 +223,7 @@ tabBtns.forEach(btn => {
         document.getElementById(`${tabName}Tab`).classList.add('active');
         // 기수 결과는 이 탭을 열 때 처음 가져온다 — 다른 탭만 쓰는 날에는 부를 이유가 없다
         if (tabName === 'results') openResultsTab();
+        if (tabName === 'kimbap') kimbap.open();
         // 닫혀 있는 동안 그린 출석부는 메모가 칸에 맞는지 잴 수 없었다
         if (tabName === 'print') { prFitMemos(); renderPrintMemos(); loadPrintMemos(); }
     });
@@ -227,6 +233,9 @@ tabBtns.forEach(btn => {
 // 조별 보기
 // ============================================================================
 let allTeams = [];
+
+// 어느 수업의 김밥인지 — 다가오는 수업 것이다 (scripts/members-data.js 의 markLunch)
+const lunchWhen = (members) => { const d = members.find(m => m.lunchDate)?.lunchDate; return d ? `${d} ` : ''; };
 
 // 담당교역자를 읽는 단 하나의 자리. 결석 현황도 이걸 쓴다 (abPastorOf 로 재수출).
 //
@@ -307,7 +316,7 @@ function renderTeamsView(filterText = '') {
                 <span style="opacity: 0.85;">${representativePastor}</span>
             </div>
             <div class="team-card-kimbap" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                <span class="info-text">🍱 김밥 ${kimbapCount}개 (${team.members.length}명 중)</span>
+                <span class="info-text">🍱 ${lunchWhen(team.members)}김밥 ${kimbapCount}개 (${team.members.length}명 중)</span>
                 <span style="display:flex; gap:6px;">
                     <button class="mx-extra-btn action-btn btn-roster">명단 보기</button>
                     <button class="mx-extra-btn action-btn btn-matrix">📊 출석부</button>
@@ -395,7 +404,7 @@ document.addEventListener('keydown', (e) => {
 function showTeamMembers(team) {
     openTeamName = team.name;
     const kimbapCount = team.members.filter(m => (m.lunch || '').toUpperCase() === 'O').length;
-    teamModalTitle.textContent = `${team.name} (${team.members.length}명 / 🍱 김밥 ${kimbapCount}개) · ${team.location}`;
+    teamModalTitle.textContent = `${team.name} (${team.members.length}명 / 🍱 ${lunchWhen(team.members)}김밥 ${kimbapCount}개) · ${team.location}`;
 
     teamMembersList.innerHTML = '';
     team.members.forEach(member => {
@@ -3178,6 +3187,7 @@ const SYNC_WARNING_TEXT = {
     'gas-slow': '⚠️ 시트(GAS) 응답이 느립니다 — 더 느려지면 동기화가 실패합니다.'
         + ' Actions 의 동기화 로그 \'GAS 단계별\' 줄에서 가장 긴 단계의 탭을 확인해 주세요.',
     'onsite': "⚠️ '온라인현장' 탭을 읽지 못했습니다 — 첫 줄 머리글(ID · 온라인조 · 현장조)을 확인해 주세요.",
+    'kimbap:empty': "⚠️ '김밥' 탭에 신청이 하나도 없어 DB 의 김밥 기록을 그대로 두었습니다 — 탭을 비운 것이 아니면 수식을 확인해 주세요.",
     'kimbap:no-sheet': "⚠️ '김밥' 탭을 찾지 못해 김밥 신청이 갱신되지 않습니다.",
     'kimbap:no-header': "⚠️ '김밥' 탭 위 10줄 안에 'ID' 머리글이 없어 김밥 신청이 갱신되지 않습니다.",
 };

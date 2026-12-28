@@ -10,21 +10,20 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v43): 앱에서 김밥 월 신청을 받는다
+//   - doPost 에 action "kimbap" 을 더했다. '교육및김밥' 탭에 사람이 치던 말(1월 · 교리7 · 교리7만)
+//     그대로 적으므로 '김밥' 탭 수식은 그대로다.
+//   - 튜터는 신청을 받는 동안 · 받는 주만 바꿀 수 있다 (DB 의 v_kimbap_window 가 정한다).
+//     관리자는 아무 때나 되지만, 앱이 보낸 토큰을 DB 의 is_admin() 에 물어 확인한다 —
+//     이 주소는 공개라, 보낸 쪽이 관리자라고 적은 것만으로는 믿지 않는다.
+//   - 먼저 DB 에 supabase/kimbap_signup.sql 이 있어야 한다. 새 권한은 없다 — 붙여넣고 재배포만 하면 된다.
+//
 // 핵심 변경 (v42): 온라인 → 현장 참석
 //   - doPost 에 action "onsite" 를 더했다. 온라인 조 성도의 현장조 · 사전 배정 · 현장 참석을
 //     새 탭 '온라인현장' 에 적고(없으면 만든다), 참석이면 출석부(DB) 의 그 칸을 O 로 바꾼다.
 //     무른 참석은 앞 값(칸 메모에 남겨 둔 것)으로 되돌린다. 과제 · - 칸은 덮지 않는다.
 //   - doGet 이 그 탭을 onsite 로 내보낸다 (동기화가 DB 사본을 맞춘다).
 //   - 먼저 DB 에 supabase/onsite.sql 이 있어야 한다. 새 권한은 없다 — 붙여넣고 재배포만 하면 된다.
-//
-// 만드는 중: 앱에서 김밥 월 신청을 받는다
-//   ⚠️ 아직 쓰지 않는다. PLC_KIMBAP_ON 이 false 라 불러도 바로 거절된다 — 관리자 확인이 없는 채로
-//      켜면 이 주소를 아는 누구나 '교육및김밥' 에 쓸 수 있다.
-//      기간 고르기 · 안내 메모 · 관리자 확인이 더 들어간다 (다음 번호로 나간다).
-//   - doPost 에 action "kimbap"(신청 저장) · "kimbapWindow"(관리자 열기 · 닫기) 를 더했다.
-//     '교육및김밥' 탭에 사람이 치던 말(1월 · 교리7 · 교리7만) 그대로 적으므로 '김밥' 탭 수식은 그대로다.
-//   - 먼저 DB 에 supabase/kimbap_signup.sql 이 있어야 한다 (신청 기간 · DB 사본).
-//   - 새 권한은 없다. 붙여넣고 재배포만 하면 된다.
 //
 // 핵심 변경 (v41): 앱에서 ◎ → O 를 받는다
 //   - 지난 기수 이수자(◎)가 이번에 오면 O 로 바꾸고, 안 오면 ◎ 그대로 둔다 (2026-12-27 사용자).
@@ -194,7 +193,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 42;   // + 온라인 → 현장 참석 (v41: ◎ → O)
+var PLC_GAS_VERSION = 43;   // + 김밥 월 신청 (v42: 온라인 → 현장 참석)
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -320,11 +319,24 @@ function plcCarryNote_(note, on) {
   return lines.join("\n");
 }
 
-function plcSbHeaders_() {
+function plcSbHeaders_(token) {
   return {
     apikey: PLC_SUPABASE_ANON_KEY,
-    Authorization: "Bearer " + PLC_SUPABASE_ANON_KEY
+    Authorization: "Bearer " + (token || PLC_SUPABASE_ANON_KEY)
   };
+}
+
+// 앱이 보낸 토큰이 지금 관리자의 것인가. 토큰을 풀어 읽지 않고 DB 에 묻는다 (supabase/admin_auth.sql) —
+// 끝난 토큰 · 지어낸 토큰은 401 로 돌아온다. 물어보지 못했으면 아니라고 하지 않고 그대로 알린다.
+function plcIsAdmin_(token) {
+  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(String(token || ""))) return false;
+  var res = UrlFetchApp.fetch(PLC_SUPABASE_URL + "/rest/v1/rpc/is_admin", {
+    method: "post", contentType: "application/json", headers: plcSbHeaders_(token), payload: "{}", muteHttpExceptions: true
+  });
+  var code = res.getResponseCode();
+  if (code === 401 || code === 403) return false;
+  if (code !== 200) throw new Error("관리자인지 확인하지 못했습니다 (" + code + "). 잠시 뒤 다시 시도해 주세요.");
+  return res.getContentText().trim() === "true";
 }
 
 function plcSbGet_(path) {
@@ -337,11 +349,11 @@ function plcSbGet_(path) {
   return JSON.parse(res.getContentText());
 }
 
-function plcSbRpc_(fn, args) {
+function plcSbRpc_(fn, args, token) {   // token — 관리자 토큰. 있으면 그 사람으로 부른다
   var res = UrlFetchApp.fetch(PLC_SUPABASE_URL + "/rest/v1/rpc/" + fn, {
     method: "post",
     contentType: "application/json",
-    headers: plcSbHeaders_(),
+    headers: plcSbHeaders_(token),
     payload: JSON.stringify(args),
     muteHttpExceptions: true
   });
@@ -620,7 +632,7 @@ function plcRemoveNoonSync() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 김밥 월 신청 (v42) — 앱에서 받아 '교육및김밥' 탭에 적는다
+// 김밥 월 신청 (v43) — 앱에서 받아 '교육및김밥' 탭에 적는다
 //
 // 원본은 여전히 시트다. 사람이 손으로 치던 줄을 앱이 대신 칠 뿐이고, '김밥' 탭의 수식은
 // 그대로다. 그래서 적는 말도 수식이 읽는 말이어야 한다 ('시작주차' 칸):
@@ -637,7 +649,6 @@ function plcRemoveNoonSync() {
 //
 // 신청 기간은 DB(v_kimbap_window)가 정한다. 여기서 달력을 따로 계산하지 않는다.
 // ═══════════════════════════════════════════════════════════════════════════
-var PLC_KIMBAP_ON = false;   // 다 만들기 전에는 켜지 않는다 (파일 머리말)
 var TAB_KIMBAP_LOG = "교육및김밥";
 var PLC_KB_ON = "신청";
 var PLC_KB_OFF = "미신청";
@@ -802,8 +813,10 @@ function plcKbWeeks_(ss, dates, tz) {
 }
 
 // { action:"kimbap", month:"2027-01", team:"새A", by:"tutor"|"admin", reason:"…",
-//   entries:[{ name, phone, all:true|false } | { name, phone, weeks:{ "2027-01-17":true } } | { name, phone }] }
+//   token:"관리자 토큰 (by 가 admin 일 때)",
+//   entries:[{ name, phone, weeks:{ "2027-01-17":true } } | { name, phone }] }
 //
+// weeks 에는 바꾼 주만 담는다. 적지 않은 주는 시트에 있는 그대로 둔다.
 // team 이 있으면 '이 조가 냈다' 고 적는다. 아무것도 안 바뀐 사람도 같이 보낸다 —
 // 시트의 지금 값을 돌려주므로 앱이 늦은 화면을 고쳐 그릴 수 있다.
 function plcKimbapSave_(postData) {
@@ -815,11 +828,16 @@ function plcKimbapSave_(postData) {
   if (entries.length > 80) throw new Error("한 번에 80명까지 보낼 수 있습니다.");
   var admin = postData.by === "admin";
 
-  if (!admin) {
-    var win = plcSbGet_("v_kimbap_window?select=month,is_open")[0];
-    if (!win || !win.is_open || String(win.month).slice(0, 7) !== month) {
+  // 튜터는 지금 받는 주만 바꿀 수 있다. null 이면 (관리자) 그 달 아무 주나 된다
+  var open = null;
+  if (admin) {
+    if (!plcIsAdmin_(postData.token)) throw new Error("로그인이 끝났거나 관리자 계정이 아닙니다. 다시 로그인해 주세요.");
+  } else {
+    var win = plcSbGet_("v_kimbap_window?select=month,weeks&is_open=is.true")[0];
+    if (!win || String(win.month).slice(0, 7) !== month) {
       throw new Error("지금은 " + mon + "월 김밥 신청 기간이 아닙니다. 관리자에게 말씀해 주세요.");
     }
+    open = win.weeks;
   }
   // 특이사항에 들어갈 말. 주소가 공개돼 있으므로 아무 글이나 시트에 적히게 두지 않는다.
   var reasons = { "중간 합류": 1, "대신 입력": 1, "기타": 1 };   // 온라인 → 현장은 출석 쪽 메뉴에서 다룬다
@@ -879,8 +897,8 @@ function plcKimbapSave_(postData) {
     if (!rawId[key]) { failed.push({ id: key, message: "출석부에 없는 사람입니다" }); return; }
     var want = {};
     base.forEach(function (w) {
-      if (typeof en.all === "boolean") want[w.iso] = en.all;
-      else if (en.weeks && typeof en.weeks[w.iso] === "boolean") want[w.iso] = en.weeks[w.iso];
+      if (open && open.indexOf(w.iso) === -1) return;
+      if (en.weeks && typeof en.weeks[w.iso] === "boolean") want[w.iso] = en.weeks[w.iso];
     });
     var plan = plcKbPlan_(byId[rawId[key]] || [], want, weeks, mon, who, stamp);
     if (plan.error) { failed.push({ id: key, message: plan.error }); return; }
@@ -919,9 +937,9 @@ function plcKimbapSave_(postData) {
       });
     });
     plcSbRpc_("set_kimbap_batch", {
-      p_month: month + "-01", p_entries: payload, p_by_admin: admin,
+      p_month: month + "-01", p_entries: payload,
       p_team: postData.team && !failed.length ? String(postData.team) : null
-    });
+    }, admin ? postData.token : null);
   } catch (dbErr) {
     dbError = dbErr.message;
   }
@@ -931,17 +949,6 @@ function plcKimbapSave_(postData) {
     success: people.length > 0, month: month, changed: changed, people: people, failed: failed, dbError: dbError,
     message: people.length ? mon + "월 김밥 " + changed + "명 고침" : (failed[0] || {}).message || "저장할 사람이 없습니다."
   };
-}
-
-// { action:"kimbapWindow", month:"2027-01", state:"open"|"closed"|"auto", closesOn:"2026-12-31" }
-// 시트를 건드리지 않는다. 규칙(언제까지 · 어느 달)은 DB 함수가 본다.
-function plcKimbapWindow_(postData) {
-  var w = plcSbRpc_("set_kimbap_window", {
-    p_month: String(postData.month || "").slice(0, 7) + "-01",
-    p_state: postData.state || null,
-    p_closes_on: postData.closesOn || null
-  });
-  return { success: true, window: w };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1196,12 +1203,6 @@ function doPost(e) {
       return output.setContent(JSON.stringify({
         success: r.success, version: currentVersion, message: r.message
       }));
-    }
-    if (probe && /^kimbap/.test(probe.action) && !PLC_KIMBAP_ON) return fail("김밥 신청은 아직 앱에서 받지 않습니다.");
-    if (probe && probe.action === "kimbapWindow") {
-      var kw = plcKimbapWindow_(probe);
-      kw.version = currentVersion;
-      return output.setContent(JSON.stringify(kw));
     }
   } catch (probeErr) {
     return fail(probe && probe.action ? probeErr.message : "요청을 읽지 못했습니다: " + probeErr.message);

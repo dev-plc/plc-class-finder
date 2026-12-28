@@ -1294,7 +1294,20 @@ if (IMPORT_ATTENDANCE) {
               (blanks ? ` (빈칸 ${blanks}칸은 보내지 않았습니다 — 지우기는 10분 트리거가 합니다)` : ''));
 }
 
-if (kimbapRows.length) {
+// '김밥' 탭에 신청이 하나도 없는데 DB 에는 있다 — 다음 기수 준비로 탭을 비웠거나 수식이 깨진 것이다.
+// 그대로 넣으면 지금 기수의 신청 기록이 통째로 '안 먹음' 이 된다. 넣지 않고 알린다.
+let kimbapEmpty = false;
+if (kimbapRows.length && !kimbapRows.some(k => k.applied)) {
+  const { count, error } = await sb.from('kimbap_signups')
+    .select('member_id', { count: 'exact', head: true }).eq('cohort_id', COHORT_ID).eq('applied', true);
+  if (error) throw new Error(`kimbap_signups: ${error.message}`);
+  if (count > 0) {
+    kimbapEmpty = true;
+    syncWarnings.push('kimbap:empty');
+    console.log(`⚠️  '김밥' 탭에 신청이 하나도 없습니다 (DB 에는 ${count}건) — 김밥은 이번에 넣지 않습니다.`);
+  }
+}
+if (kimbapRows.length && !kimbapEmpty) {
   console.log('▶ kimbap_signups');
   const kbSkipped = new Set();
   const kb = kimbapRows

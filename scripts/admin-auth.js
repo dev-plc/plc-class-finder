@@ -4,7 +4,7 @@
 // 관리자인지는 DB 의 is_admin() 이 정한다 (supabase/admin_auth.sql). 무엇을 막으려면 서버 쪽이 그것을 봐야 한다.
 //
 // 계정 · 비밀번호는 Supabase 대시보드(Authentication → Users)에만 있다. 코드 · 문서 · 채팅에 적지 않는다.
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js?v=149';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js?v=150';
 
 const AUTH = `${SUPABASE_URL}/auth/v1`;
 const SESSION_KEY = 'plc_admin_session_v1';     // sessionStorage — 탭을 닫으면 로그아웃
@@ -110,7 +110,8 @@ export async function adminDb(path, { method = 'GET', body } = {}) {
     } catch { throw new Error('서버에 연결하지 못했습니다'); }
     if (res.ok) return res.json();
     const said = await res.json().catch(() => null);
-    const err = new Error([401, 403].includes(res.status) ? again : `서버 오류 ${res.status}`);
+    // P0001 = DB 함수가 사람에게 하려고 쓴 말이다 (raise exception). 그대로 보여 준다
+    const err = new Error(said?.code === 'P0001' ? said.message : [401, 403].includes(res.status) ? again : `서버 오류 ${res.status}`);
     err.duplicate = said?.code === '23505';
     throw err;
 }
