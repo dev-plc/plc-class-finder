@@ -1,4 +1,5 @@
 // 데이터 계층 (Phase A: GAS, Phase C: Supabase 예정)
+import { googleLoginReady, startGoogleLogin, isGoogleReturn, finishGoogleLogin } from './scripts/admin-auth.js?v=143';
 import {
     ensureLoaded,
     refresh,
@@ -30,9 +31,9 @@ import {
     getOnsite,
     getHostTeams,
     MODULE_VERSION,
-} from './scripts/members-data.js?v=142';
-import { registerServiceWorker } from './scripts/sw-update.js?v=142';
-import { createOnsiteGuests } from './scripts/onsite.js?v=142';
+} from './scripts/members-data.js?v=143';
+import { registerServiceWorker } from './scripts/sw-update.js?v=143';
+import { createOnsiteGuests } from './scripts/onsite.js?v=143';
 // 조별 전체 출석표. 관리자 화면과 같은 코드를 쓴다 —
 // 한때 admin.js 가 세션명 정규화를 자기 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -41,7 +42,7 @@ import {
     classifyStatus,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=142';
+} from './scripts/attendance-matrix.js?v=143';
 
 // 어느 버전이 돌고 있는지 한눈에. 캐시가 옛 파일을 내주면 여기서 바로 드러난다.
 // 손으로 적지 않는다 — v62 에 멈춰 있는 걸 v72 에서야 발견했다.
@@ -1410,8 +1411,13 @@ function initEventListeners() {
     safeAdd(elements.searchBtn, 'click', searchMember, 'searchBtn');
     safeAdd(elements.closeBtn, 'click', () => { elements.resultContainer.style.display = 'none'; }, 'closeBtn');
     safeAdd(elements.themeToggle, 'click', () => { document.body.classList.toggle('dark-mode'); }, 'themeToggle');
-    safeAdd(elements.adminBtn, 'click', () => { elements.adminModal.classList.add('active'); }, 'adminBtn');
+    safeAdd(elements.adminBtn, 'click', () => { elements.adminModal.classList.add('active'); showGoogleLogin(); }, 'adminBtn');
     safeAdd(elements.adminClose, 'click', () => { elements.adminModal.classList.remove('active'); }, 'adminClose');
+
+    safeAdd(document.getElementById('adminGoogleBtn'), 'click', () => {
+        sayAdminLogin('');
+        startGoogleLogin().catch(() => sayAdminLogin('이 브라우저에서는 구글 로그인을 열 수 없습니다.'));
+    }, 'adminGoogleBtn');
 
     if (elements.adminForm) {
         elements.adminForm.addEventListener('submit', (e) => {
@@ -1434,7 +1440,7 @@ function initEventListeners() {
                 // ?x=1 처럼 고정값을 쓰면 안 된다 — 그 주소도 곧 캐시된다.
                 // 배포마다 숫자가 바뀌어야 매번 새 주소가 된다.
                 // (아래 ?v= 는 버전 올릴 때 나머지와 함께 자동으로 바뀐다)
-                window.location.href = 'admin.html?v=142';
+                window.location.href = 'admin.html?v=143';
             } else if (errorElement) {
                 errorElement.style.display = 'block';
                 errorElement.textContent = "아이디 또는 비밀번호가 틀렸습니다.";
@@ -1489,6 +1495,38 @@ function applyLastSearch() {
 // 여기에만 두었더니 관리자 페이지가 갱신되지 않았다.
 registerServiceWorker();
 
+// 구글 로그인 (scripts/admin-auth.js). Supabase 에서 켜기 전에는 단추가 안 나온다.
+async function showGoogleLogin() {
+    const box = document.getElementById('adminGoogle');
+    if (box?.hidden) box.hidden = !(await googleLoginReady());
+}
+
+function sayAdminLogin(text) {
+    const el = document.getElementById('adminLoginError');
+    if (!el) return;
+    el.textContent = text;
+    el.style.display = text ? 'block' : 'none';
+}
+
+async function finishGoogle() {
+    const btn = document.getElementById('adminGoogleBtn'), box = document.getElementById('adminGoogle');
+    if (!btn || !box) return;
+    elements.adminModal.classList.add('active');
+    box.hidden = false;
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = '구글 계정을 확인하고 있습니다…';
+    const { success, message } = await finishGoogleLogin();
+    if (success) {
+        sessionStorage.setItem('adminLoggedIn', 'true');
+        window.location.href = 'admin.html?v=143';
+        return;
+    }
+    btn.disabled = false;
+    btn.textContent = label;
+    sayAdminLogin(message);
+}
+
 function initModal() {
     const imageModal = document.getElementById('imageModal');
     const modalImage = document.getElementById('modalImage');
@@ -1527,4 +1565,5 @@ window.addEventListener('load', () => {
     try { initEventListeners(); } catch (err) { console.error("initEventListeners 에러:", err); }
     try { initModal(); } catch (err) { console.error("initModal 에러:", err); }
     try { applyLastSearch(); } catch (err) { console.error("applyLastSearch 에러:", err); }
+    if (isGoogleReturn()) finishGoogle();
 });

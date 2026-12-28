@@ -490,6 +490,13 @@
 - [x] **A3** — 과제 상자를 회차마다 한 줄로 (v136)
 - [ ] **C** — 관리자 로그인을 Supabase Auth 로 · `is_admin` · 나이·교역자 열 닫기 ·
       ⟳(doPost sync) 관리자 확인 · `script.js` 에 박힌 비밀번호 걷어내기
+  - [x] 준비 (v143, 2026-12-28) — DB `is_admin()` · 구글 로그인 화면(`scripts/admin-auth.js`). 대시보드에서 구글을
+        켜기 전에는 단추가 안 보이고, 아이디 로그인은 그대로다. **아직 막는 것은 없다**
+  - [ ] 사용자가 켜기: Google Cloud 웹 클라이언트(리디렉션 `<Supabase 주소>/auth/v1/callback`) → Supabase
+        Authentication 의 Google 제공자 · URL Configuration(Site URL · Redirect URLs) → Users 에 관리자 계정
+        → 관리자 표시(`supabase/admin_auth.sql` 아래쪽). 새 가입은 막힌 채로 둔다
+  - [ ] 실제 로그인이 되면: `script.js` 의 아이디 · 비밀번호를 없애고, admin.js 가 서버에 확인하게 바꾼다
+  - [ ] 그다음 하나씩 `is_admin()` 을 본다: ⟳ · 김밥 기간과 메모(GAS 는 받은 토큰으로 `rpc/is_admin` 을 부른다) · 기수 결과 메모
 - [ ] **D** — 조회를 서버 함수(`plc_lookup`)로 · 튜터는 자기 조만 · 횟수 제한 ·
       표·뷰 anon 잠금 · GAS 를 service 키로 옮기기
 
