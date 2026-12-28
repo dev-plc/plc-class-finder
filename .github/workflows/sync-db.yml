@@ -27,7 +27,7 @@ on:
         required: false
         default: false
       skip_cohort_check:
-        description: '기수 검사 건너뛰기 — 시트 날짜·주차 이름·명단이 DB 와 크게 어긋나 멈췄는데, 시트가 맞다는 걸 알 때만'
+        description: '기수 검사 건너뛰기 — 검사에 걸려 멈췄는데, 로그에 적힌 것이 모두 맞다는 걸 알 때만'
         type: boolean
         required: false
         default: false

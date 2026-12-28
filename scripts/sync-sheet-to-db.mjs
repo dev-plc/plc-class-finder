@@ -44,9 +44,8 @@ const IMPORT_ATTENDANCE = args.includes('--import-attendance');
 // --skip-cohort-check: 아래 '기수 검사' 를 건너뛴다. 시트를 크게 손본 날(일정을 통째로
 // 바꿨거나 명단을 대거 정리했을 때)처럼, 어긋나는 게 맞다는 걸 사람이 알 때만 쓴다.
 const SKIP_COHORT_CHECK = args.includes('--skip-cohort-check');
-// 기수 시작 연도. 명시하지 않으면 DB의 cohorts.started_at 에서 읽고,
-// 그것도 없으면 현재 연도를 쓴다.
-// (하드코딩하면 기수가 바뀔 때 세션이 두 연도로 갈라져 집계가 깨진다)
+// 첫 수업의 연도를 직접 정할 때만. 보통은 비운다 — 시트에는 연도가 없어 앞 기수의 끝을 보고
+// 정한다 (아래 pickStartYear).
 const START_YEAR_ARG = getArg('start-year') || process.env.START_YEAR;
 const GAS_API_URL = process.env.GAS_API_URL
   || 'https://script.google.com/macros/s/AKfycbyTTxRbd9dqwxQvSplUwwrheWoQGt3CbYm7JYHNFsqT45B7JjBjaE-563IOqqkOcgVT/exec';
@@ -125,11 +124,49 @@ function normalizeSession(raw) {
   return s;
 }
 
+// 명단에서 빠진 분의 늦은 과제를 받는 가장 이른 기수. 2기까지는 닫힘 (2026-12-26 사용자 결정)
+const LATE_HOMEWORK_FROM = 3;
+
 // 실제 강의 여부 (수료 분모에 들어가는가)
 const isClassSession = (norm) =>
   /^교리\d+$/.test(norm) || /^성경적대화\d+$/.test(norm);
 
-// 'M/d' 또는 'MM/dd' → 'YYYY-MM-DD' (연도 rollover 고려)
+// 'MM/DD' 들을 수업 순서로. 시트에는 연도가 없으므로 달력을 한 바퀴로 보고 **가장 길게 비는 구간
+// 다음**을 첫 주로 삼는다. 달 순으로 세우면 해를 넘기는 기수(12월 → 1월)의 1월이 맨 앞으로 온다.
+function orderWeeks(keys) {
+  const day = (k) => { const [m, d] = k.split('/').map(Number); return Date.UTC(2000, m - 1, d) / 864e5; };
+  const ks = [...keys].sort((a, b) => day(a) - day(b));
+  let at = 0, widest = -1;
+  ks.forEach((k, i) => {
+    const gap = (day(k) - day(ks[(i + ks.length - 1) % ks.length]) + 366) % 366;
+    if (gap > widest) { widest = gap; at = i; }
+  });
+  return [...ks.slice(at), ...ks.slice(0, at)];
+}
+
+// 첫 수업('MM/DD')의 연도. 한때 '돌리는 날의 연도' 였다 — 1월에 시작하는 기수를 12월에 만들면
+// 모든 날짜가 1년 앞으로 들어가고, 그 연도가 cohorts.started_at 에 굳었다.
+//   이미 있는 기수  DB 에 적힌 시작일에 가장 가까운 해 (첫 수업이 12/27 → 1/3 으로 바뀌어도 맞다)
+//   새 기수         앞 기수의 마지막 수업 다음에 처음 오는 해. 60일까지는 겹쳐도 그 해로 본다
+//                   (겹치는 것은 아래 newCohortIssues 가 따로 알린다)
+//   앞 기수가 없으면 올해
+function pickStartYear(first, { ownStart, prevLast, today }) {
+  const on = (y) => `${y}-${first.replace('/', '-')}`;
+  if (ownStart) {
+    const y = Number(ownStart.slice(0, 4));
+    const far = (n) => Math.abs(Date.parse(on(n)) - Date.parse(ownStart));
+    return [y, y - 1, y + 1].reduce((best, n) => (far(n) < far(best) ? n : best));
+  }
+  if (prevLast) {
+    const from = new Date(Date.parse(prevLast) - 60 * 864e5).toISOString().slice(0, 10);
+    let y = Number(from.slice(0, 4));
+    while (on(y) < from) y++;
+    return y;
+  }
+  return Number(today.slice(0, 4));
+}
+
+// 수업 순서로 놓인 'MM/DD' → 'YYYY-MM-DD'. 달이 되돌아가면 다음 해다
 function buildSessionDates(keys, startYear) {
   const map = new Map();
   let year = startYear, prev = null;
@@ -375,7 +412,7 @@ if (gas.kimbapReason) {
 //   dbSessions    [{ session_date, label_norm }]   그 기수의 DB 일정
 //   sheetKeys     Set('이름|뒤4')                    시트 명단
 //   dbActive      [{ name, phone }]                그 기수의 DB 활성 인원
-// 처음 만드는 기수는 DB 가 비어 있으므로 아무 문제도 나오지 않는다.
+// 처음 만드는 기수는 DB 가 비어 있어 여기서는 아무 문제도 나오지 않는다 (newCohortIssues 가 본다).
 // 문구에는 날짜 · 주차 이름 · 숫자만 — 공개 로그에 이름을 남기지 않는다.
 function cohortCheckIssues({ sheetSessions, dbSessions, sheetKeys, dbActive }) {
   const issues = [];
@@ -407,6 +444,54 @@ function cohortCheckIssues({ sheetSessions, dbSessions, sheetKeys, dbActive }) {
       issues.push({ code: 'roster',
         msg: `명단: 활성 ${dbActive.length}명 중 ${gone}명이 시트에 없습니다 (평소에는 하차 몇 명 정도)` });
     }
+  }
+  return issues;
+}
+
+// '4기' → 4. 그 모양이 아니면 null
+const cohortNo = (id) => { const m = String(id).match(/^(\d+)기$/); return m ? Number(m[1]) : null; };
+
+// 새 기수 검사 — 처음 만드는 기수는 맞대 볼 DB 가 없으므로 일정 자체가 말이 되는지 본다. 순수 함수.
+// 한 번 들어간 일정은 출결 · 과제가 그 날짜에 매달려 고치기 어렵다. 쓰기 전에 잡는다.
+//   id, sessions   만들려는 기수와 그 일정
+//   curriculum     ['교리1', …, '성경적대화4']  이 순서로 한 번씩 있어야 한다
+//   lastNo         이 기수를 뺀 가장 큰 기수 번호 (없으면 0)
+//   prev           앞 기수 { id, last } — last 는 마지막 수업일. 없으면 null
+function newCohortIssues({ id, sessions, curriculum, lastNo, prev, activate, today }) {
+  const issues = [];
+  const md = (iso) => iso.slice(5).replace('-', '/');
+
+  if (cohortNo(id) === null) {
+    issues.push({ code: 'id', msg: `기수 ID: '${id}' — '4기' 처럼 숫자와 '기' 만 붙여 적습니다` });
+  } else if (lastNo && cohortNo(id) !== lastNo + 1) {
+    issues.push({ code: 'id', msg: `기수 ID: 마지막 기수가 ${lastNo}기인데 ${id} 를 만들려고 합니다` });
+  }
+
+  // 수업은 주일이다. 연도가 1년 틀리면 요일이 반드시 어긋나므로 연도 검사이기도 하다
+  const off = sessions.filter(s => new Date(`${s.session_date}T00:00:00Z`).getUTCDay() !== 0);
+  if (off.length) {
+    issues.push({ code: 'weekday',
+      msg: `요일: 일요일이 아닌 날짜 ${off.length}개 (${off.slice(0, 4).map(s => s.session_date).join(', ')})` +
+           (off.length > sessions.length / 2 ? ' — 연도가 틀렸거나 날짜를 아직 안 고친 것 같습니다' : '') });
+  }
+
+  const got = sessions.map(s => s.label_norm).filter(l => curriculum.includes(l));
+  const missing = curriculum.filter(l => !got.includes(l));
+  const twice = curriculum.filter(l => got.indexOf(l) !== got.lastIndexOf(l));
+  if (missing.length) issues.push({ code: 'lectures', msg: `강의: ${curriculum.length}개 중 ${missing.length}개가 없습니다 (${missing.join(', ')})` });
+  if (twice.length) issues.push({ code: 'lectures', msg: `강의: 두 번 적힌 것이 있습니다 (${twice.join(', ')})` });
+  if (!missing.length && !twice.length) {
+    const at = got.findIndex((l, i) => l !== curriculum[i]);
+    if (at !== -1) issues.push({ code: 'lectures', msg: `강의 순서: ${at + 1}번째 강의가 ${curriculum[at]} 이 아니라 ${got[at]} 입니다 — 날짜나 강의명을 잘못 적은 칸이 있습니다` });
+  }
+
+  if (prev && sessions.length && sessions[0].session_date <= prev.last) {
+    issues.push({ code: 'overlap',
+      msg: `겹침: 첫 수업 ${md(sessions[0].session_date)} 이 ${prev.id} 마지막 수업 ${md(prev.last)} 보다 빠르거나 같습니다 (앱은 한 기수만 보여 줍니다)` });
+  }
+  if (prev && activate && today < prev.last) {
+    issues.push({ code: 'early',
+      msg: `활성 지정: ${prev.id} 수업이 아직 남았습니다 (마지막 ${prev.last}) — 지금 바꾸면 앱에서 ${prev.id} 가 사라집니다` });
   }
   return issues;
 }
@@ -448,21 +533,26 @@ if (!ACTIVATE && sb) {
   }
 }
 
-// 기수 시작 연도 결정: 인자 > DB의 cohorts.started_at > 현재 연도
-let START_YEAR;
-if (START_YEAR_ARG) {
-  START_YEAR = parseInt(START_YEAR_ARG, 10);
-} else {
-  let fromDb = null;
-  if (sb) {
-    const { data } = await sb.from('cohorts').select('started_at').eq('id', COHORT_ID).maybeSingle();
-    if (data?.started_at) fromDb = new Date(data.started_at).getFullYear();
+// 이 기수의 시작일과 앞 기수. 연도를 정하고, 새 기수를 검사하고, 늦은 과제의 주인을 찾는 데 쓴다.
+let ownStart = null;     // cohorts.started_at — 이미 만든 기수만 있다
+let prevCohort = null;   // { id, last }
+let lastCohortNo = 0;
+if (sb) {
+  const { data, error } = await sb.from('cohorts').select('id, started_at');
+  if (error) throw new Error(`cohorts 조회 실패: ${error.message}`);
+  ownStart = data.find(c => c.id === COHORT_ID)?.started_at?.slice(0, 10) ?? null;
+  lastCohortNo = Math.max(0, ...data.filter(c => c.id !== COHORT_ID).map(c => cohortNo(c.id) ?? 0));
+  const before = data.filter(c => cohortNo(c.id) !== null && cohortNo(c.id) < (cohortNo(COHORT_ID) ?? 0))
+    .sort((x, y) => cohortNo(y.id) - cohortNo(x.id))[0];
+  if (before) {
+    const { data: end, error: e } = await sb.from('sessions').select('session_date')
+      .eq('cohort_id', before.id).order('session_date', { ascending: false }).limit(1).maybeSingle();
+    if (e) throw new Error(`${before.id} 일정 조회 실패: ${e.message}`);
+    if (end) prevCohort = { id: before.id, last: end.session_date.slice(0, 10) };
   }
-  START_YEAR = fromDb ?? new Date().getFullYear();
-  console.log(`\u2139\uFE0F  기준 연도 자동 결정: ${START_YEAR} (${fromDb ? 'cohorts.started_at' : '현재 연도'})`);
 }
 
-console.log(`\n\uD83C\uDFF7\uFE0F  cohort: ${COHORT_ID} / 기준 연도 ${START_YEAR}`);
+console.log(`\n\uD83C\uDFF7\uFE0F  cohort: ${COHORT_ID}`);
 console.log(`\uD83D\uDD27 mode:   ${dryRun ? 'DRY RUN' : 'LIVE'}${ACTIVATE ? ' \u00B7 활성 기수로 지정' : ''}\n`);
 
 if (gas.version < 21) {
@@ -484,12 +574,13 @@ for (const r of rows) {
     mmddToRawKeys.set(norm, list);
   }
 }
-const mmddKeys = [...mmddToRawKeys.keys()].sort((a, b) => {
-  const [am, ad] = a.split('/').map(Number);
-  const [bm, bd] = b.split('/').map(Number);
-  return am === bm ? ad - bd : am - bm;
-});
-const dateOf = buildSessionDates(mmddKeys, START_YEAR);
+const mmddKeys = orderWeeks([...mmddToRawKeys.keys()]);
+const dateOf = buildSessionDates(mmddKeys, START_YEAR_ARG ? parseInt(START_YEAR_ARG, 10)
+  : mmddKeys.length ? pickStartYear(mmddKeys[0], { ownStart, prevLast: prevCohort?.last, today: new Date().toISOString().slice(0, 10) })
+  : null);
+if (mmddKeys.length) {
+  console.log(`🗓️  수업 ${dateOf.get(mmddKeys[0])} ~ ${dateOf.get(mmddKeys.at(-1))} · ${mmddKeys.length}주\n`);
+}
 
 // 한 세션의 출결 값. 표기가 섞여 원본 키가 둘일 수 있어 채워진 쪽을 택한다.
 function attendanceValue(row, mmdd) {
@@ -1034,7 +1125,8 @@ console.log(`   homework   ${homeworkRows.length}\n`);
 // 2기 시트를 3기로 고쳐 가던 중 동기화가 돌아 3기 일정 · 주차 이름 · 18명이 2기 DB 에
 // 들어간 일이 있다 (supabase/fix_cohort2_leak.sql). 그때 세 가지가 동시에 어긋났다 —
 // 없던 날짜가 붙었고, 있던 날짜의 이름이 '교리1~6' 으로 되감겼고, 명단이 바뀌었다.
-// 그 셋을 본다. 처음 만드는 기수(DB 에 일정 · 명단이 없음)는 볼 것이 없어 지나간다.
+// 그 셋을 본다. 처음 만드는 기수(DB 에 일정 · 명단이 없음)는 맞대 볼 것이 없으므로
+// 일정 자체를 본다 (newCohortIssues — 요일 · 강의 16개 · 기수 번호 · 앞 기수와 겹침).
 const runCohortCheck = async () => {
   if (!sb) {
     console.log('ℹ️  기수 검사 건너뜀 — DB 키가 없습니다 (dry-run).');
@@ -1046,27 +1138,36 @@ const runCohortCheck = async () => {
   ]);
   if (e1 || e2) throw new Error(`기수 검사용 조회 실패: ${(e1 || e2).message}`);
 
-  const issues = cohortCheckIssues({
-    sheetSessions: sessions,
-    dbSessions: dbSessions || [],
-    sheetKeys: new Set(members.map(m => `${m.name}|${m.phone || ''}`)),
-    dbActive: dbActive || [],
-  });
+  const isNew = !(dbSessions || []).length && !(dbActive || []).length;
+  const issues = isNew
+    ? newCohortIssues({ id: COHORT_ID, sessions, curriculum: CURRICULUM, lastNo: lastCohortNo,
+                        prev: prevCohort, activate: ACTIVATE, today: todayIso })
+    : cohortCheckIssues({
+        sheetSessions: sessions,
+        dbSessions: dbSessions || [],
+        sheetKeys: new Set(members.map(m => `${m.name}|${m.phone || ''}`)),
+        dbActive: dbActive || [],
+      });
   if (!issues.length) {
-    console.log(!(dbSessions || []).length && !(dbActive || []).length
-      ? `ℹ️  기수 검사: ${COHORT_ID} 는 DB 에 일정·명단이 아직 없어 볼 것이 없습니다 (처음 만드는 기수).\n`
+    console.log(isNew
+      ? `ℹ️  새 기수 검사 통과 — ${COHORT_ID} · 모두 일요일 · 강의 ${CURRICULUM.length}개` +
+        (prevCohort ? ` · ${prevCohort.id} 마지막 수업 ${prevCohort.last} 다음\n` : '\n')
       : `ℹ️  기수 검사 통과 — 시트가 ${COHORT_ID} DB 와 맞습니다.\n`);
     return;
   }
 
-  console.error(`\n❌ 시트가 ${COHORT_ID} DB 와 크게 어긋납니다 — 다른 기수의 시트이거나, 시트를 고치는 중일 수 있습니다.`);
+  console.error(isNew
+    ? `\n❌ ${COHORT_ID} 를 새로 만들기 전에 고칠 것이 있습니다.`
+    : `\n❌ 시트가 ${COHORT_ID} DB 와 크게 어긋납니다 — 다른 기수의 시트이거나, 시트를 고치는 중일 수 있습니다.`);
   for (const i of issues) console.error(`   · ${i.msg}`);
   if (SKIP_COHORT_CHECK) {
     console.warn('   ⚠️ --skip-cohort-check 로 검사를 건너뛰고 그대로 진행합니다.\n');
     return;
   }
   console.error('');
-  console.error('   아무것도 쓰지 않고 멈춥니다. 시트가 맞다면(일정을 통째로 바꿨거나 명단을 크게 정리한 날)');
+  console.error(isNew
+    ? '   아무것도 쓰지 않고 멈춥니다. 위에 적힌 것이 모두 맞다면 (주일이 아닌 수업이 있는 등)'
+    : '   아무것도 쓰지 않고 멈춥니다. 시트가 맞다면(일정을 통째로 바꿨거나 명단을 크게 정리한 날)');
   console.error("   Actions → '시트 → DB 동기화' → '기수 검사 건너뛰기' 를 체크하고 다시 돌리세요.");
   if (dryRun) {
     console.error('   (dry-run 이라 원래도 쓰지 않습니다 — 실제 실행이었다면 여기서 멈췄습니다)\n');
@@ -1127,6 +1228,17 @@ async function upsert(table, data, onConflict) {
     out.push(...(ret || []));
   }
   return out;
+}
+
+// 표 전체를 1000행씩 (Supabase 는 한 번에 1000행까지만 준다)
+async function selectAll(table, cols) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from(table).select(cols).order('id').range(from, from + 999);
+    if (error) throw new Error(`${table} 조회 실패: ${error.message}`);
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
 }
 
 console.log('▶ cohorts');
@@ -1377,6 +1489,36 @@ if (homeworkRows.length) {
     .filter(Boolean);
   await upsert('homework_submissions', hw, 'member_id,session_label,type');
   console.log(`   ${hw.length}건`);
+
+  // 명단에 없는 사람의 과제 — 이 기수에서 수료자 · 하차 탭으로 옮겨졌거나 앞 기수에만 있던 분이 늦게 낸 것.
+  // 한때 통째로 버렸다. 3기에서만 23건(11명)이 어느 기수 DB 에도 없었다 (2026-12).
+  //   - 어느 기수에도 없는 것만 넣는다. 판정 뷰가 이름 + 뒤 4자리로 기수를 넘어 맺으므로
+  //     다른 기수에 있으면 이미 센 것이다. 있는 행은 고치지 않는다
+  //   - 앞 기수까지만, 2기는 닫혀 있다 (gas/homeworkToAttendance.js HTA_LATE_FROM_COHORT 와 같이 고친다)
+  if (hwSkipped.size) {
+    const everyone = await selectAll('members', 'id, cohort_id, name, phone');
+    const idOf = new Map(everyone.map(m => [m.id, normalizeId(`${m.name}${m.phone || ''}`)]));
+    const owner = new Map();
+    for (const c of [prevCohort && cohortNo(prevCohort.id) >= LATE_HOMEWORK_FROM ? prevCohort.id : null, COHORT_ID]) {
+      for (const m of everyone) if (m.cohort_id === c) owner.set(idOf.get(m.id), m);   // 두 기수에 다 있으면 이 기수
+    }
+    const have = new Set((await selectAll('homework_submissions', 'member_id, session_label, type'))
+      .map(h => `${idOf.get(h.member_id)}|${h.session_label}|${h.type ?? ''}`));
+
+    const late = [];
+    for (const { _gasId, ...h } of homeworkRows) {
+      const id = normalizeId(_gasId), m = owner.get(id);
+      if (!m || gasIdToUuid.has(id)) continue;
+      hwSkipped.delete(_gasId);
+      if (!isClassSession(h.session_label) || have.has(`${id}|${h.session_label}|${h.type ?? ''}`)) continue;
+      // 제출일로 가른 기수가 그 사람의 기수보다 뒤면(늦게 낸 것) 그 사람의 기수로 적는다
+      late.push({ ...h, member_id: m.id, cohort_id: h.cohort_id === COHORT_ID ? m.cohort_id : h.cohort_id });
+    }
+    if (late.length) {
+      await upsert('homework_submissions', late, 'member_id,session_label,type');
+      console.log(`   명단에서 빠진 뒤 낸 과제 ${late.length}건 (${new Set(late.map(h => h.member_id)).size}명)도 넣었습니다`);
+    }
+  }
   if (hwSkipped.size) {
     console.log(`   ⚠️ 명단에 없는 ${hwSkipped.size}명 무시`);
     console.log('      과제 탭의 아이디가 출석부(DB) 의 아이디와 글자 하나까지 같아야 합니다.');
