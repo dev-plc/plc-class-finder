@@ -31,6 +31,7 @@ create table cohorts (
   -- 반드시 모든 upsert 가 끝난 뒤에 쓴다. cohorts upsert 자리에 쓰면
   -- 명단·출석·과제가 들어오기 전에 '끝났다' 고 알리게 된다.
   synced_at    timestamptz,
+  sync_seconds integer,          -- 그 동기화에 걸린 시간(초). ⟳ 를 누른 때부터 (add_sync_seconds.sql)
   created_at   timestamptz default now()
 );
 

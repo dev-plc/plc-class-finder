@@ -14,7 +14,7 @@ import {
     getKimbapDetail,
     getHomeworkList,
     getCompletionOutlook,
-} from './members-data.js?v=147';
+} from './members-data.js?v=148';
 
 // ============================================================================
 // 세션명 정규화

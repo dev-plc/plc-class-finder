@@ -1,5 +1,5 @@
 // 데이터 계층. 백엔드(Supabase)는 이 모듈 안에만 있다.
-import { adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=147';
+import { adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=148';
 import {
     ensureLoaded,
     getMembers,
@@ -22,11 +22,11 @@ import {
     isTutorRole,
     getOnsite,
     getOnsiteGuests,
-} from './scripts/members-data.js?v=147';
-import { matches as hangulMatches } from './scripts/hangul.js?v=147';
-import { registerServiceWorker } from './scripts/sw-update.js?v=147';
-import { createOnsiteAdmin } from './scripts/onsite.js?v=147';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=147';
+} from './scripts/members-data.js?v=148';
+import { matches as hangulMatches } from './scripts/hangul.js?v=148';
+import { registerServiceWorker } from './scripts/sw-update.js?v=148';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=148';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=148';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -34,7 +34,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=147';
+} from './scripts/attendance-matrix.js?v=148';
 
 // 로그인 확인. 세션이 없으면 바로 내보내고, 있으면 아직 관리자인지 서버에 묻는다.
 // 연결이 안 돼 모를 때(unknown)는 내보내지 않는다 — 잠깐 끊긴 것으로 작업을 잃게 하지 않는다.
@@ -3066,9 +3066,6 @@ let syncPollTimer = null;
 // 없었다. 실제로 v32(⟳ 가 출석까지 가져오는 판)를 붙여넣고 재배포를 안 해서
 // 시트 메뉴로는 되고 ⟳ 로는 안 되는 상황을 한참 헤맸다.
 let gasNote = '';
-// GAS 가 돌려준 문구 그대로. 진행 중 문구는 5초마다 덮이므로, 정작 중요한
-// '출석 몇 칸을 올렸는지' 가 순식간에 사라진다. 끝났을 때 한 번 더 싣는다.
-let gasMsg = '';
 
 function stopSyncPoll() {
     if (syncPollTimer) { clearTimeout(syncPollTimer); syncPollTimer = null; }
@@ -3087,6 +3084,15 @@ function agoText(iso) {
     const hr = Math.floor(min / 60);
     if (hr < 24)  return `${hr}시간 전`;
     return `${Math.floor(hr / 24)}일 전`;
+}
+
+// '12/28 21:33 (3분 전) · 55초 걸림'. 걸린 시간은 ⟳ 를 누른 때부터 잰 것이고, 모르면(null) 뺀다.
+function syncedText(at, seconds) {
+    const d = new Date(at), two = (n) => String(n).padStart(2, '0');
+    const took = !(seconds > 0) ? ''
+        : seconds < 60 ? ` · ${seconds}초 걸림`
+        : ` · ${Math.floor(seconds / 60)}분${seconds % 60 ? ` ${seconds % 60}초` : ''} 걸림`;
+    return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())} (${agoText(at)})${took}`;
 }
 
 // 하루가 넘으면 크론이 죽었을 수 있다. 여유를 두 시간 둔다 —
@@ -3122,8 +3128,12 @@ const SYNC_WARNING_TEXT = {
     'kimbap:no-header': "⚠️ '김밥' 탭 위 10줄 안에 'ID' 머리글이 없어 김밥 신청이 갱신되지 않습니다.",
 };
 
+const syncWarningText = (warnings) => warnings
+    .map(w => (w in SYNC_WARNING_TEXT ? SYNC_WARNING_TEXT[w] : `⚠️ ${w}`))
+    .filter(Boolean).join(' ');
+
 async function showLastSynced() {
-    const { at, error, warnings } = await readSyncedAt();
+    const { at, seconds, error, warnings } = await readSyncedAt();
 
     // 꼬리말은 늘 같다 — 저절로 되는 것을 먼저 적는다.
     const tail = ' · ⟳ 를 누르면 출석까지 함께 가져옵니다.'
@@ -3140,10 +3150,8 @@ async function showLastSynced() {
     }
 
     const stale = Date.now() - Date.parse(at) > SYNC_STALE_MS;
-    const warn = warnings
-        .map(w => (w in SYNC_WARNING_TEXT ? SYNC_WARNING_TEXT[w] : `⚠️ ${w}`))
-        .filter(Boolean).join(' ');
-    setSyncInfo(`마지막 동기화: ${agoText(at)}`
+    const warn = syncWarningText(warnings);
+    setSyncInfo(`마지막 동기화: ${syncedText(at, seconds)}`
         + (stale ? ' — 하루가 넘었습니다. 일 1회 동기화를 확인해 주세요.' : '')
         + (warn ? ' ' + warn : '')
         + tail, stale || warn ? 'fail' : '');
@@ -3158,35 +3166,30 @@ async function showLastSynced() {
  * 2026-09-21~28 에 동기화가 8일 죽어 있었을 때, 이 자리가 그 사실을 말할 수 있는
  * 유일한 곳이었다.
  *
- * 동기화 경고(sync_warnings)도 같이 읽는다. 그 열은 supabase/add_sync_warnings.sql 이
+ * 걸린 시간(sync_seconds)과 경고(sync_warnings)도 같이 읽는다. 그 열은 supabase/add_sync_*.sql 이
  * 만든다 — 아직 안 돌렸으면 열이 없다는 오류가 나므로 synced_at 만 다시 읽는다.
  * SQL 과 앱 배포 중 어느 쪽이 먼저여도 화면이 깨지지 않게.
  *
- * @returns {Promise<{at: string|null, error: string|null, warnings: string[]}>}
+ * @returns {Promise<{at: string|null, seconds: number|null, error: string|null, warnings: string[]}>}
  */
 async function readSyncedAt() {
     const id = getCohortId();
-    if (!id) return { at: null, error: '기수를 아직 모릅니다', warnings: [] };
+    if (!id) return { at: null, seconds: null, error: '기수를 아직 모릅니다', warnings: [] };
     const q = (cols) => sbSelect(`cohorts?select=${cols}&id=eq.${encodeURIComponent(id)}&limit=1`);
     try {
         let rows;
         try {
-            rows = await q('synced_at,sync_warnings');
+            rows = await q('synced_at,sync_seconds,sync_warnings');
         } catch (e) {
-            if (!/sync_warnings/.test(e?.message || '')) throw e;
+            if (!/sync_(seconds|warnings)/.test(e?.message || '')) throw e;
             rows = await q('synced_at');
         }
-        const w = rows?.[0]?.sync_warnings;
-        return { at: rows?.[0]?.synced_at ?? null, error: null, warnings: Array.isArray(w) ? w : [] };
+        const r = rows?.[0], w = r?.sync_warnings;
+        return { at: r?.synced_at ?? null, seconds: r?.sync_seconds ?? null, error: null, warnings: Array.isArray(w) ? w : [] };
     } catch (e) {
         // 폴링은 계속 돌아야 하므로 던지지 않는다. 다만 이유는 잃지 않는다.
-        return { at: null, error: e?.message || '조회 실패', warnings: [] };
+        return { at: null, seconds: null, error: e?.message || '조회 실패', warnings: [] };
     }
-}
-
-// 끝났을 때 붙일 꼬리 — GAS 가 한 말과 버전.
-function gasTail() {
-    return (gasMsg ? ' · ' + gasMsg : '') + gasNote;
 }
 
 // 새로 그리고 안내한다. refresh() 가 'refresh' 이벤트를 쏘면 화면이 알아서 따라온다.
@@ -3195,6 +3198,7 @@ async function syncDone(msg) {
     try {
         await refresh();
         setSyncInfo(msg, 'ok');
+        return true;
     } catch (err) {
         setSyncInfo('가져오기는 끝났는데 화면 갱신에 실패했습니다: '
             + (err?.message || '알 수 없는 오류') + ' — [화면 새로 고침] 을 눌러 주세요.', 'fail');
@@ -3209,7 +3213,7 @@ function watchSync(before) {
     if (before === null) {
         setSyncInfo('요청했습니다. 1분 뒤 화면을 새로 고칩니다…', 'ok');
         syncPollTimer = setTimeout(
-            () => syncDone('새로 그렸습니다. (동기화가 그 사이 끝났는지는 확인하지 못했습니다)' + gasTail()),
+            () => syncDone('새로 그렸습니다. (동기화가 그 사이 끝났는지는 확인하지 못했습니다)' + gasNote),
             SYNC_BLIND_MS);
         return;
     }
@@ -3220,9 +3224,12 @@ function watchSync(before) {
             setSyncInfo('아직 끝나지 않았습니다. 잠시 뒤 [화면 새로 고침] 을 눌러 주세요.' + gasNote, 'fail');
             return;
         }
-        const { at: now } = await readSyncedAt();
+        const { at: now, seconds } = await readSyncedAt();
         if (now && now !== before) {
-            await syncDone('가져오기가 끝나 화면을 새로 그렸습니다.' + gasTail());
+            // 경고는 synced_at 바로 뒤에 쓰인다. 화면을 새로 그리는 동안 들어오므로 그 뒤에 읽는다.
+            const drawn = await syncDone(`✅ 동기화 완료: ${syncedText(now, seconds)}${gasNote} — 화면을 새로 그렸습니다.`);
+            const warn = drawn && syncWarningText((await readSyncedAt()).warnings);
+            if (warn) setSyncInfo(`동기화 완료: ${syncedText(now, seconds)}${gasNote} ${warn}`, 'fail');
             return;
         }
         const sec = Math.round((Date.now() - started) / 1000);
@@ -3244,11 +3251,8 @@ syncBtn?.addEventListener('click', async () => {
 
     try {
         const res = await sbPostGas({ action: 'sync' });
-        // GAS 가 실제로 무엇을 했는지 그대로 보여 준다.
-        // 배포본이 옛것이면 여기 출석 얘기가 없고 버전도 낮게 나온다.
         gasNote = res?.version ? ` · GAS v${res.version}` : '';
-        gasMsg  = String(res?.message || '').trim();
-        setSyncInfo((gasMsg || '요청했습니다.') + gasNote, 'ok');
+        setSyncInfo((String(res?.message || '').trim() || '요청했습니다.') + gasNote, 'ok');
         watchSync(before);          // 요청이 성공했을 때만 지켜본다
     } catch (err) {
         setSyncInfo('요청 실패: ' + (err?.message || '알 수 없는 오류'), 'fail');

@@ -1391,7 +1391,16 @@ if (gas.teamLinks && Object.keys(gas.teamLinks).length) {
 // 알리게 되므로 반드시 여기여야 한다 — 모든 upsert 뒤.
 //
 // dry-run 은 아무것도 안 썼으므로 이 표시도 남기지 않는다.
+//
+// 걸린 시간은 ⟳ 를 누른 때(실행 요청)부터다. 이 스크립트가 돈 시간만 재면 화면에서 기다린
+// 시간의 절반도 안 된다. 워크플로 밖에서 돌리면 스크립트 시작부터 잰다.
+const askedAt = Date.parse(process.env.SYNC_REQUESTED_AT || '');
+const tookSec = Math.max(1, Math.round((Date.now() - (Number.isNaN(askedAt) ? performance.timeOrigin : askedAt)) / 1000));
 if (!dryRun) {
+  // synced_at 보다 먼저 쓴다 — 화면은 synced_at 이 바뀌면 끝난 줄 알고 바로 읽는다.
+  const { error: sErr } = await sb.from('cohorts').update({ sync_seconds: tookSec }).eq('id', COHORT_ID);
+  if (sErr) console.log(`ℹ️  걸린 시간을 기록하지 못했습니다 (${sErr.message}). supabase/add_sync_seconds.sql 을 한 번 돌리세요.`);
+
   const { error } = await sb.from('cohorts')
     .update({ synced_at: new Date().toISOString() })
     .eq('id', COHORT_ID);
@@ -1412,4 +1421,4 @@ if (!dryRun) {
   }
 }
 
-console.log('\n🎉 동기화 완료');
+console.log(`\n🎉 동기화 완료 — ${tookSec}초 걸림`);
