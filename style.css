@@ -1825,3 +1825,33 @@ body.dark-mode .team-session-note {
 
 #newFamilyRow .telegram-btn,
 #telegramRow .telegram-btn { max-width: 100%; }
+
+/* ============================================================
+   조원 명단 아래 — 온라인에서 오신 분 (scripts/onsite.js)
+   ============================================================ */
+.onsite-guests { margin-top: 14px; border: 1px solid #a7d3c1; border-radius: 10px; overflow: hidden; background: #f4faf7; }
+.onsite-guests[hidden] { display: none; }
+.guest-head { padding: 11px 12px; background: #e3f2ea; }
+.guest-head b { display: block; margin-bottom: 2px; font-size: calc(15px * var(--font-scale, 1)); color: #065f46; }
+.guest-head span { font-size: calc(13px * var(--font-scale, 1)); line-height: 1.5; color: #334155; }
+.guest-item { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 6px 12px 6px 8px; border-top: 1px solid #cfe5da; cursor: pointer; }
+.guest-check { flex: none; width: 18px; height: 18px; cursor: pointer; }
+.guest-name { flex: 1; min-width: 0; font-size: calc(15px * var(--font-scale, 1)); font-weight: 700; color: var(--text-color, #1f2937); overflow-wrap: anywhere; }
+.guest-tag { flex: none; padding: 2px 7px; border-radius: 4px; background: #e2e8f0; color: #334155; font-size: calc(12px * var(--font-scale, 1)); font-weight: 600; }
+.guest-tag.planned { background: #1d4ed8; color: #fff; }
+.guest-add { padding: 8px; border-top: 1px solid #cfe5da; }
+.guest-add select { width: 100%; min-height: 44px; padding: 0 8px; border: 1.5px dashed #6b8f82; border-radius: 8px; background: transparent; color: #065f46; font-size: calc(14px * var(--font-scale, 1)); font-weight: 700; }
+.guest-add option { color: #1f2937; background: #fff; }
+body.dark-mode .onsite-guests { background: #1f2f35; border-color: #3f6358; }
+body.dark-mode .guest-head { background: #24403a; }
+body.dark-mode .guest-head b, body.dark-mode .guest-add select { color: #8ee0bf; }
+body.dark-mode .guest-head span { color: #d5dde5; }
+body.dark-mode .guest-item, body.dark-mode .guest-add { border-color: #3a524b; }
+body.dark-mode .guest-name { color: #f0ede6; }
+body.dark-mode .guest-tag { background: #3b4a5a; color: #e5e9ee; }
+body.dark-mode .guest-tag.planned { background: #1d4ed8; color: #fff; }
+
+/* 어두운 화면에서 조원 명단 머리 · 저장 줄 글씨가 배경에 묻혔다 */
+body.dark-mode #teamListTitle { color: #f0ede6 !important; }   /* 인라인 색을 이긴다 */
+body.dark-mode .team-session-bar label { color: #f0ede6; }
+body.dark-mode .attendance-save-bar .attendance-save-info { color: #334155; }

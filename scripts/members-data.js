@@ -11,9 +11,9 @@
 // 읽기만 Supabase 에서 바로 한다 (빠르다). 쓰기는 반드시 GAS 를 거친다 —
 // 앱이 DB 를 직접 쓰면 시트와 두 곳에서 쓰는 꼴이 되어 반드시 어긋난다.
 
-import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=140';
+import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=141';
 
-export const MODULE_VERSION = 'members-data v63';
+export const MODULE_VERSION = 'members-data v64';
 
 // 보충 인정 한도. supabase/views.sql 의 makeup_limit() 과 같은 값이어야 한다.
 export const MAKEUP_LIMIT = 3;
@@ -48,6 +48,7 @@ const CK = {
   progress:    `plc_progress_v${CACHE_VERSION}`,
   needHomework:`plc_need_hw_v${CACHE_VERSION}`,
   makeup:      `plc_makeup_v${CACHE_VERSION}`,
+  onsite:      `plc_onsite_v${CACHE_VERSION}`,
   cohort:      `plc_cohort_v${CACHE_VERSION}`,
 };
 
@@ -68,6 +69,8 @@ const state = {
   // 화면이 '이 결석은 메워졌다' 를 말하려면 이 값이 있어야 한다 — 격자의 글자만
   // 보고는 알 수 없다. 시트에 'X' 로 적혀 있어도 인정되는 경우가 있기 때문이다.
   makeup: {},        // { uuid: { '교리8': {counted, attStatus, date}, ... } }
+  // 온라인 → 현장. hosts: { uuid: '새A' } 기억해 둔 현장조 · visits: { uuid: { 'YYYY-MM-DD': {team, planned, attended} } }
+  onsite: { hosts: {}, visits: {} },
   loaded: false,
 };
 const subscribers = new Set();
@@ -98,6 +101,7 @@ function readCacheSync() {
     state.progress     = get(CK.progress, {});
     state.needHomework = get(CK.needHomework, {});
     state.makeup       = get(CK.makeup, {});
+    state.onsite       = get(CK.onsite, { hosts: {}, visits: {} });
     state.cohortId     = localStorage.getItem(CK.cohort) || getCachedCohortId();
     state.loaded = true;
     return true;
@@ -118,6 +122,7 @@ function writeCacheSync() {
     localStorage.setItem(CK.progress,     JSON.stringify(state.progress));
     localStorage.setItem(CK.needHomework, JSON.stringify(state.needHomework));
     localStorage.setItem(CK.makeup,       JSON.stringify(state.makeup));
+    localStorage.setItem(CK.onsite,       JSON.stringify(state.onsite));
     if (state.cohortId) localStorage.setItem(CK.cohort, state.cohortId);
   } catch (e) {
     console.warn('캐시 쓰기 실패, 무시:', e);
@@ -231,7 +236,7 @@ async function fetchFromServer(cohortId) {
   const enc = encodeURIComponent(cohortId);
 
   const [members, sessions, attendance, kimbap, homework, teamLinks, locationMaps,
-         progress, needHomework, makeup] =
+         progress, needHomework, makeup, hosts, visits] =
     await Promise.all([
       // 행 수가 늘어나는 것은 전부 나눠 받는다 (아래 order 는 페이징에 필수)
       //
@@ -266,6 +271,10 @@ async function fetchFromServer(cohortId) {
       sbSelectAll(PROGRESS_QUERY + enc + '&order=member_id'),
       sbSelectAll(NEED_HW_QUERY + enc + '&order=member_id,session_date'),
       sbSelectAll(MAKEUP_QUERY + enc + '&order=member_id,session_date'),
+      // 온라인 → 현장은 곁가지다. 못 받아도 명단 · 출석은 떠야 한다 (null 이면 앞의 값을 그대로 둔다)
+      sbSelectAll(`onsite_hosts?select=member_id,host_team&cohort_id=eq.${enc}&order=member_id`).catch(() => null),
+      sbSelectAll(`onsite_visits?select=member_id,session_date,host_team,planned,attended&cohort_id=eq.${enc}` +
+                  `&order=member_id,session_date`).catch(() => null),
     ]);
 
   // 출결을 member_id → (session_date → status) 로 정리
@@ -348,7 +357,18 @@ async function fetchFromServer(cohortId) {
     progress: progressMap,
     needHomework: needHomeworkMap,
     makeup: makeupMap,
+    onsite: hosts && visits ? indexOnsite(hosts, visits) : null,
   };
+}
+
+function indexOnsite(hosts, visits) {
+  const out = { hosts: {}, visits: {} };
+  for (const h of hosts) out.hosts[h.member_id] = h.host_team;
+  for (const v of visits) {
+    (out.visits[v.member_id] ||= {})[v.session_date] =
+      { team: v.host_team, planned: v.planned === true, attended: v.attended === true };
+  }
+  return out;
 }
 
 // ============================================================================
@@ -363,6 +383,7 @@ export async function refresh() {
   const cohortId = await getActiveCohortId();
   const previous = state.cohortId;
   const fresh = await fetchFromServer(cohortId);
+  if (!fresh.onsite) fresh.onsite = previous === cohortId ? state.onsite : { hosts: {}, visits: {} };
   // fresh 가 모든 데이터 키를 덮으므로 이전 기수 값은 남지 않는다
   Object.assign(state, fresh, { cohortId, loaded: true });
   writeCacheSync();
@@ -813,6 +834,92 @@ export async function updateAttendanceBatch(entries, sessionDate) {
     writeCacheSync();
     notify({ type: 'attendance-batch-rollback' });
     return { success: false, error: err };
+  }
+}
+
+// ============================================================================
+// 온라인 → 현장 참석
+//
+// 온라인 조 성도가 현장에 오실 때 어느 조로 가는지. 원본은 시트 '온라인현장' 탭이고 DB 는 사본이다.
+//   planned   사전 연락을 받아 배정했다 — 출석부 출력에는 이분들만 나온다
+//   attended  오셨다 — 출석부(DB) 의 그 칸도 O 가 된다
+// **체크하지 않은 것은 아무 뜻도 없다.** 결석으로 적지 않고 결석 수에도 넣지 않는다.
+// ============================================================================
+
+export function getOnlineMembers() {
+  return state.members.filter(m => m._uuid && isOnlineLocation(m.location));
+}
+
+/** 온라인 성도가 갈 수 있는 현장 조 [{ team, location }] — 시트 순서 그대로 */
+export function getHostTeams() {
+  const out = new Map();
+  for (const m of state.members) {
+    if (m.team && m.team !== '미배정' && !isOnlineLocation(m.location) && !out.has(m.team)) out.set(m.team, m.location || '');
+  }
+  return [...out].map(([team, location]) => ({ team, location }));
+}
+
+/** { host: 기억해 둔 현장조, visits: [{ date, team, planned, attended }] } */
+export function getOnsite(member) {
+  const uuid = member?._uuid;
+  const days = state.onsite.visits[uuid] || {};
+  return {
+    host: state.onsite.hosts[uuid] || '',
+    visits: Object.keys(days).sort().map(date => ({ date, ...days[date] })),
+  };
+}
+
+/**
+ * 현장 조의 그 주차 손님. 그날 이 조로 적힌 분 + (그날 적힌 것이 없으면) 이 조로 기억된 분.
+ * 사전 배정한 분이 먼저 온다.
+ */
+export function getOnsiteGuests(team, date) {
+  return getOnlineMembers().map(member => {
+    const v = state.onsite.visits[member._uuid]?.[date];
+    if (v ? v.team !== team : state.onsite.hosts[member._uuid] !== team) return null;
+    return { member, planned: !!v?.planned, attended: !!v?.attended };
+  }).filter(Boolean).sort((a, b) => b.planned - a.planned);
+}
+
+/**
+ * @param {Array<{memberUuid, host?, planned?, attended?}>} entries 안 보낸 값은 그대로 둔다
+ * @param {'tutor'|'admin'} from
+ */
+export async function saveOnsite(entries, date, from) {
+  const rows = entries.map(e => ({ e, row: state.members.find(m => m._uuid === e.memberUuid) })).filter(x => x.row);
+  if (!rows.length) return { success: false, error: new Error('대상 인원을 찾지 못했습니다.') };
+  try {
+    const res = await sbPostGas({
+      action: 'onsite', session: date, from,
+      entries: rows.map(({ e: { memberUuid, ...rest }, row }) => ({ name: row.name, phone: row.phone, ...rest })),
+    }).catch(err => {
+      // v41 까지의 GAS 는 이 요청을 출석 저장으로 읽고 '일치하는 ID 가 없다' 고 답한다
+      if (/일치하는 ID|허용되지 않는 출석/.test(err.message)) throw new Error('웹앱(doGet)을 v42 로 재배포해야 저장됩니다.');
+      throw err;
+    });
+    const key = toMMDD(date);
+    for (const r of res.results || []) {
+      const row = rows.find(x => normalizeSheetId(x.row.name + x.row.phone) === r.id)?.row;
+      if (!row) continue;
+      if (r.host) state.onsite.hosts[row._uuid] = r.host; else delete state.onsite.hosts[row._uuid];
+      const days = (state.onsite.visits[row._uuid] ||= {});
+      if (r.visit) days[date] = { team: r.visit.host, planned: r.visit.planned, attended: r.visit.attended };
+      else delete days[date];
+      row[key] = r.attendance ?? row[key];
+    }
+    writeCacheSync();
+    if (res.dbError) console.warn('DB 반영은 잠시 뒤에 됩니다:', res.dbError);
+    refreshProgress().catch(err => console.warn('진행상황 갱신 실패:', err));
+    const kept = (res.kept || []).length;
+    return {
+      success: true, updated: res.updated ?? rows.length,
+      note: [
+        kept ? `${kept}명은 출석부 칸이 과제 · − 라 O 로 바꾸지 않았습니다 (시트에서 고쳐 주세요)` : '',
+        (res.notFound || []).length ? `${res.notFound.length}명은 시트에서 찾지 못했습니다` : '',
+      ].filter(Boolean).join(' · '),
+    };
+  } catch (error) {
+    return { success: false, error };
   }
 }
 

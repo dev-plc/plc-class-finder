@@ -9,6 +9,11 @@
 // 이 파일은 배포가 필요 없다. 메뉴·편집기·트리거 실행은 늘 저장된 최신 코드가 돈다.
 // (배포는 URL 로 부르는 웹 앱에만 필요하다 — 그건 doGet.js 쪽 이야기다)
 //
+// 핵심 변경 (v46):
+//   - 연결 점검이 archiveAttendance v43 을 기대한다 (온라인 → 현장 메모를 A열에 미리 적는 판).
+//   - 기대한 것보다 **옛 번호일 때만** '다시 붙여넣을 파일' 이라고 한다. 예전에는 새 번호여도 다르면
+//     경고해서, 다른 파일을 하나 고칠 때마다 이 파일까지 다시 붙여야 했다.
+//
 // 핵심 변경 (v45):
 //   - 메뉴를 한 주의 흐름대로 — 이번 주 출석부 만들기 · 결석자·특이사항 확인 · 필터 해제 · 보기용으로 내보내기.
 //     연결 점검이 archiveAttendance v42 를 기대한다.
@@ -156,13 +161,13 @@ function pullNormalizeId_(v) {
     .replace(/[^0-9A-Za-z\uAC00-\uD7A3]/g, "");
 }
 
-var PLC_PULL_VERSION = 45;   // 머리말의 '핵심 변경' 과 같이 올린다
+var PLC_PULL_VERSION = 46;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 // 같은 프로젝트의 다른 파일들이 지금 몇 번이어야 하는가.
 // ⚠️ homeworkToAttendance.js 의 HTA_VERSION · checkHomeworkIds.js 의 CHK_VERSION ·
 //    archiveAttendance.js 의 ARC_VERSION 을 올리면 여기 숫자도 같이 올린다.
 //    그래야 연결 점검이 옛 파일을 알아본다.
-var PLC_SHEET_EXPECTED = { homeworkToAttendance: 39, checkHomeworkIds: 36, archiveAttendance: 42 };
+var PLC_SHEET_EXPECTED = { homeworkToAttendance: 39, checkHomeworkIds: 36, archiveAttendance: 43 };
 
 // 시트 프로젝트 네 파일의 버전. 옛 번호이거나 없는 파일이 있으면 그 파일을 다시 붙여넣는다.
 function plcSheetVersions_() {
@@ -172,9 +177,9 @@ function plcSheetVersions_() {
   var chk = typeof CHK_VERSION !== "undefined" ? CHK_VERSION : null;
   var arc = typeof ARC_VERSION !== "undefined" ? ARC_VERSION : null;
   var stale = [];
-  if (hta !== PLC_SHEET_EXPECTED.homeworkToAttendance) stale.push("homeworkToAttendance");
-  if (chk !== PLC_SHEET_EXPECTED.checkHomeworkIds) stale.push("checkHomeworkIds");
-  if (arc !== PLC_SHEET_EXPECTED.archiveAttendance) stale.push("archiveAttendance");
+  if (hta === null || hta < PLC_SHEET_EXPECTED.homeworkToAttendance) stale.push("homeworkToAttendance");
+  if (chk === null || chk < PLC_SHEET_EXPECTED.checkHomeworkIds) stale.push("checkHomeworkIds");
+  if (arc === null || arc < PLC_SHEET_EXPECTED.archiveAttendance) stale.push("archiveAttendance");
   return "코드 버전  : pullAttendance " + v(PLC_PULL_VERSION) + " · homeworkToAttendance " + v(hta) +
          " · checkHomeworkIds " + v(chk) + " · archiveAttendance " + v(arc) +
          (stale.length ? "  ⚠️ 다시 붙여넣을 파일: " + stale.join(", ") : "  ✅");

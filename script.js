@@ -26,9 +26,13 @@ import {
     getCohortId,
     subscribe,
     isTutorRole,
+    isOnlineLocation,
+    getOnsite,
+    getHostTeams,
     MODULE_VERSION,
-} from './scripts/members-data.js?v=140';
-import { registerServiceWorker } from './scripts/sw-update.js?v=140';
+} from './scripts/members-data.js?v=141';
+import { registerServiceWorker } from './scripts/sw-update.js?v=141';
+import { createOnsiteGuests } from './scripts/onsite.js?v=141';
 // 조별 전체 출석표. 관리자 화면과 같은 코드를 쓴다 —
 // 한때 admin.js 가 세션명 정규화를 자기 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -37,7 +41,7 @@ import {
     classifyStatus,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=140';
+} from './scripts/attendance-matrix.js?v=141';
 
 // 어느 버전이 돌고 있는지 한눈에. 캐시가 옛 파일을 내주면 여기서 바로 드러난다.
 // 손으로 적지 않는다 — v62 에 멈춰 있는 걸 v72 에서야 발견했다.
@@ -257,6 +261,11 @@ function displayResult(member) {
         toggleRow(nameRow, member.name, elements.resultName);
         toggleRow(teamRow, member.team, elements.resultTeam);
         toggleRow(locationRow, member.location, elements.resultLocation);
+
+        const hostTeam = isOnlineLocation(member.location) ? getOnsite(member).host : '';
+        const hostAt = hostTeam && getHostTeams().find(h => h.team === hostTeam)?.location;
+        const onsiteEl = document.getElementById('resultOnsite');
+        toggleRow(onsiteEl?.closest('.info-row'), [hostTeam, hostAt].filter(Boolean).join(' · '), onsiteEl);
 
         const lunchStatus = (member.lunch && String(member.lunch).trim().toUpperCase() === 'O') ? 'O' : 'X';
         toggleRow(lunchRow, lunchStatus, elements.resultLunch);
@@ -984,7 +993,7 @@ function renderTeamSessionBar() {
 }
 
 document.getElementById('teamSessionSelect')?.addEventListener('change', (e) => {
-    if (countAttendanceChanges() > 0 &&
+    if (countAttendanceChanges() + guests.changes() > 0 &&
         !confirm('저장하지 않은 변경이 있습니다. 버리고 다른 주차로 이동할까요?')) {
         e.target.value = teamSessionDate;
         return;
@@ -1061,8 +1070,12 @@ function renderTeamMembers(members, teamName, role) {
         `;
     }).join('');
 
+    guests.show(teamName, teamSessionDate || getCurrentSessionDate());
     setupAttendanceSaveBar();
 }
+
+// 조원 명단 아래 '온라인에서 오신 분' (scripts/onsite.js)
+const guests = createOnsiteGuests(document.getElementById('onsiteGuests'), refreshSaveBar);
 
 // ============================================================================
 // 출석 일괄 저장 (체크 후 버튼으로 반영)
@@ -1108,11 +1121,13 @@ function refreshSaveBar() {
     const open = checks.filter(cb => !cb.checked && !cb.dataset.locked);
     const absentCount = open.filter(cb => attTargetStatus(cb) === 'X').length;
     const carryCount = open.length - absentCount;
-    const changes = countAttendanceChanges();
+    const changes = countAttendanceChanges() + guests.changes();
+    const guestCount = guests.checked();
 
     // 저장하면 어떻게 되는지 눌러 보기 전에 보여 준다 —
     // 체크 안 한 사람이 결석으로 들어간다는 걸 알 수 있어야 한다.
     info.textContent = `출석 ${checkedCount} · 결석 ${absentCount}` + (carryCount ? ` · ◎ ${carryCount}` : '')
+        + (guestCount ? ` · 온라인에서 ${guestCount}` : '')
         + (changes ? ` · 저장할 것 ${changes}건` : '');
     btn.disabled = changes === 0;
     btn.textContent = changes === 0 ? '변경 사항 없음' : `출석 반영 (${changes}건)`;
@@ -1140,7 +1155,8 @@ async function saveAttendanceBatch() {
     // 전원을 보내면 과제와 −(집계 제외)가 통째로 사라진다. 그 둘은 잠겨 있고,
     // 체크 안 한 ◎ 는 바뀐 것이 아니라 여기까지 오지 않는다 (attendanceEdits 가 걸러 낸다).
     const changed = attendanceEdits();
-    if (changed.length === 0) return;
+    const guestEdits = guests.changes();
+    if (changed.length === 0 && guestEdits === 0) return;
 
     const entries = changed.map(cb => ({
         name: cb.dataset.name,
@@ -1152,8 +1168,20 @@ async function saveAttendanceBatch() {
     btn.disabled = true;
     btn.textContent = '저장 중…';
 
-    const { success, updated, session, error, heldBack = [], heldNote = '' } =
-        await updateAttendanceBatch(entries, teamSessionDate || undefined);
+    guests.lock(true);
+
+    const { success, updated, session, error, heldBack = [], heldNote = '' } = changed.length
+        ? await updateAttendanceBatch(entries, teamSessionDate || undefined)
+        : { success: true, updated: 0 };
+
+    // 온라인에서 오신 분은 따로 보낸다. 앞이 실패했으면 보내지 않는다 — 체크는 그대로 남는다.
+    const guest = success ? await guests.save() : { success: true, updated: 0 };
+    guests.lock(false);
+    const guestSay = !guest.success ? '⚠️ 온라인에서 오신 분은 저장하지 못했습니다' : [guest.updated ? `온라인에서 오신 분 ${guest.updated}명 저장` : '', guest.note].filter(Boolean).join(' · ');
+    if (!guest.success) {
+        guests.hold();
+        alert(`${changed.length ? '조원 출석은 저장했습니다. ' : ''}온라인에서 오신 분 저장 실패: ${guest.error?.message || '알 수 없는 오류'}`);
+    }
 
     const fromCarry = changed.some(cb => cb.dataset.initialStatus === '◎');
     if (success && (heldBack.length || fromCarry) && currentRenderedTeam) {
@@ -1163,7 +1191,7 @@ async function saveAttendanceBatch() {
                           currentRenderedTeam.name, currentRenderedTeam.role);
         const msg = document.getElementById('attendanceSaveInfo');
         if (msg) {
-            msg.textContent = `✅ ${updated ?? 0}건 저장${heldNote ? ' · ' + heldNote : ''}`;
+            msg.textContent = `✅ ${[`${updated ?? 0}건 저장`, heldNote, guestSay].filter(Boolean).join(' · ')}`;
         }
         return;
     }
@@ -1176,8 +1204,9 @@ async function saveAttendanceBatch() {
             cb.dataset.initialStatus = attTargetStatus(cb);
         });
         if (info) {
-            info.textContent = `✅ ${session ? session + ' ' : ''}${updated ?? entries.length}건 저장 완료`;
+            info.textContent = '✅ ' + [changed.length ? `${session ? session + ' ' : ''}${updated ?? entries.length}건 저장 완료` : '', guestSay].filter(Boolean).join(' · ');
         }
+        if (!guest.success) { refreshSaveBar(); return; }
         // 요약 카드 갱신
         if (currentRenderedTeam) {
             const summaryEl = document.getElementById('teamSummaryCard');
@@ -1405,7 +1434,7 @@ function initEventListeners() {
                 // ?x=1 처럼 고정값을 쓰면 안 된다 — 그 주소도 곧 캐시된다.
                 // 배포마다 숫자가 바뀌어야 매번 새 주소가 된다.
                 // (아래 ?v= 는 버전 올릴 때 나머지와 함께 자동으로 바뀐다)
-                window.location.href = 'admin.html?v=140';
+                window.location.href = 'admin.html?v=141';
             } else if (errorElement) {
                 errorElement.style.display = 'block';
                 errorElement.textContent = "아이디 또는 비밀번호가 틀렸습니다.";

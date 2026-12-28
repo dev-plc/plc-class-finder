@@ -221,7 +221,7 @@ function htmlReason(raw) {
 }
 
 let gas = null;
-let gasMs = 0, gasTry = 0;
+let gasMs = 0, gasTry = 0, gasAt = 0;   // gasAt: 이 응답을 요청한 때
 let lastFail = { why: '', status: 0, page: '' };
 for (let attempt = 1; attempt <= GAS_TRIES; attempt++) {
   const t0 = Date.now();
@@ -238,6 +238,7 @@ for (let attempt = 1; attempt <= GAS_TRIES; attempt++) {
         gas = JSON.parse(raw);
         gasMs = Date.now() - t0;
         gasTry = attempt;
+        gasAt = t0;
         break;
       } catch {
         // 200 인데 HTML — 배포가 로그인 페이지로 넘기거나(권한), Google 앞단의 오류 페이지.
@@ -274,7 +275,7 @@ if (!gas) {
 }
 
 // 단계별 시간 (GAS v39~). 어느 탭을 읽다가 느려졌는지 — 로그 한 줄로 남긴다.
-const GAS_STAGES = { open: '열기', kimbap: '김밥', homework: '과제', links: '안내방', roster: '출석부', trigger: '트리거' };
+const GAS_STAGES = { open: '열기', kimbap: '김밥', homework: '과제', links: '안내방', roster: '출석부', onsite: '온라인현장', trigger: '트리거' };
 function timingsLine(t) {
   if (!t || typeof t !== 'object') return '';
   const sec = ms => `${(ms / 1000).toFixed(1)}초`;
@@ -341,6 +342,7 @@ console.log('');
 // 매 동기화마다 덮어쓰므로, 고치면 다음 동기화에 사라진다.
 const syncWarnings = [];
 if (gas.kimbapReason) syncWarnings.push(`kimbap:${gas.kimbapReason}`);
+if (gas.onsiteReason) { syncWarnings.push('onsite'); console.log(`⚠️  '온라인현장' 탭을 읽지 못했습니다: ${gas.onsiteReason}`); }
 
 // GAS 가 느리다 — 이번에는 받았지만 더 느려지면 동기화가 실패한다. 실패하기 전에 보이게.
 if (gasMs > GAS_SLOW_MS || gasTry > 1) {
@@ -1307,6 +1309,36 @@ if (kimbapRows.length) {
   if (kbSkipped.size) {
     console.log(`   ⚠️ 명단에 없는 ${kbSkipped.size}명 무시 (김밥 탭 아이디가 출석부와 다름)`);
   }
+}
+
+// 온라인 → 현장 (GAS v42~). 시트 '온라인현장' 탭이 원본이라 통째로 맞춘다 — 지운 칸은 DB 에서도 지운다.
+// 탭이 없거나 못 읽었으면(null) 아무것도 하지 않는다. 읽는 사이에 앱이 저장한 줄은 DB 함수가 지킨다.
+if (Array.isArray(gas.onsite)) {
+  console.log('▶ onsite_hosts · onsite_visits');
+  const squash = (v) => String(v || '').replace(/\s/g, '');
+  const teamOf = new Map(members.map(m => [squash(m.team), m.team]));
+  const hosts = [], visits = [];
+  let unknown = 0, badTeam = 0;
+  for (const row of gas.onsite) {
+    const member_id = gasIdToUuid.get(normalizeId(row.id));
+    if (!member_id) { unknown++; continue; }
+    if (row.host) {
+      const host_team = teamOf.get(squash(row.host));
+      if (host_team) hosts.push({ member_id, host_team }); else badTeam++;
+    }
+    for (const [key, v] of Object.entries(row.days || {})) {
+      const session_date = dateOf.get(key), host_team = teamOf.get(squash(v.host));
+      if (!host_team) { badTeam++; continue; }
+      if (session_date) visits.push({ member_id, session_date, host_team, planned: v.planned === true, attended: v.attended === true });
+    }
+  }
+  const { data, error } = await sb.rpc('sync_onsite', {
+    p_cohort_id: COHORT_ID, p_read_at: new Date(gasAt - 10_000).toISOString(), p_hosts: hosts, p_visits: visits,
+  });
+  // 여기서 실패해도 명단 · 출석은 이미 들어갔다. 멈추지 않고 알린다
+  if (error) { syncWarnings.push('onsite'); console.log(`   ⚠️ 반영하지 못했습니다: ${error.message}`); }
+  else console.log(`   현장조 ${hosts.length}명 · 기록 ${visits.length}건 (바뀜 ${data.hosts + data.visits} · 지움 ${data.removed})`);
+  if (unknown || badTeam) console.log(`   ⚠️ 명단에 없는 ${unknown}명 · 없는 조 이름 ${badTeam}칸은 넘어갔습니다`);
 }
 
 if (homeworkRows.length) {

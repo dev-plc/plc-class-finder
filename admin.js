@@ -19,10 +19,13 @@ import {
     ONTRACK_WITHIN,
     subscribe,
     isTutorRole,
-} from './scripts/members-data.js?v=140';
-import { matches as hangulMatches } from './scripts/hangul.js?v=140';
-import { registerServiceWorker } from './scripts/sw-update.js?v=140';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=140';
+    getOnsite,
+    getOnsiteGuests,
+} from './scripts/members-data.js?v=141';
+import { matches as hangulMatches } from './scripts/hangul.js?v=141';
+import { registerServiceWorker } from './scripts/sw-update.js?v=141';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=141';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=141';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -30,7 +33,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=140';
+} from './scripts/attendance-matrix.js?v=141';
 
 // 로그인 확인
 if (!sessionStorage.getItem('adminLoggedIn')) {
@@ -105,6 +108,7 @@ subscribe((event) => {
         renderTeamsView();
         renderMembersView();
         initAttendanceTab();
+        onsite?.reset();
         initPrintTab();
         initAbsenceTab();
         alert(`${event.to} 명단으로 갱신되었습니다.`);
@@ -139,6 +143,7 @@ subscribe((event) => {
         attStale = true;
         updateAttSummary();
     }
+    onsite?.refresh();
 });
 
 // ============================================================================
@@ -588,6 +593,7 @@ function initAttendanceTab() {
 
     resetAttDraft();
     renderAttList();
+    if (!onsite?.dirty()) onsite?.reset();
 }
 
 // 화면의 선택 상태를 저장돼 있는 값으로 되돌린다.
@@ -652,6 +658,9 @@ function renderAttList() {
         const cur = attDraft.get(m._uuid) ?? '';
         const changed = attBaseline.get(m._uuid) !== cur;
         const role = m.role ? `<span class="att-role">${escapeHtml(m.role)}</span>` : '';
+        // 온라인 조인데 그 주에 현장으로 오신 분
+        const went = getOnsite(m).visits.find(v => v.date === attSessionDate && v.attended);
+        const away = went ? `<span class="att-role onsite">현장 ${escapeHtml(went.team)}</span>` : '';
 
         const locked = ATT_LOCKED[cur];
         const buttons = locked
@@ -666,7 +675,7 @@ function renderAttList() {
             <div class="att-row${changed ? ' changed' : ''}${cur === '' && !locked ? ' blank' : ''}${locked ? ' locked' : ''}" data-uuid="${m._uuid}">
                 <div class="att-who">
                     <span class="att-name">${escapeHtml(m.name)}<span class="att-phone">${escapeHtml(m.phone)}</span></span>
-                    ${role}
+                    ${role}${away}
                 </div>
                 <div class="att-states">${buttons}</div>
             </div>`;
@@ -724,8 +733,25 @@ function updateAttSummary() {
     }
 }
 
+// 조별 출석 ↔ 온라인 → 현장. 주차 고르기는 둘이 같이 쓴다.
+const onsitePanel = document.getElementById('onsitePanel');
+const onsite = onsitePanel ? createOnsiteAdmin(onsitePanel, () => attSessionDate) : null;
+document.getElementById('attMode')?.addEventListener('click', (e) => {
+    const mode = e.target.closest('[data-mode]')?.dataset.mode;
+    if (!mode) return;
+    for (const b of e.currentTarget.children) {
+        b.classList.toggle('on', b.dataset.mode === mode);
+        b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+    }
+    onsitePanel.hidden = mode !== 'onsite';
+    document.getElementById('attTeamPanel').hidden = mode === 'onsite';
+    document.getElementById('attTeamField').hidden = mode === 'onsite';
+    if (mode === 'onsite') onsite.refresh();
+    else if (!attChanges().length) { resetAttDraft(); renderAttList(); }   // 현장 참석으로 바뀐 O 를 새로 읽는다
+});
+
 attSessionSelect?.addEventListener('change', () => {
-    if (attChanges().length && !confirm('저장하지 않은 변경이 있습니다. 버리고 이동할까요?')) {
+    if ((attChanges().length || onsite?.dirty()) && !confirm('저장하지 않은 변경이 있습니다. 버리고 이동할까요?')) {
         attSessionSelect.value = attSessionDate;
         return;
     }
@@ -733,6 +759,7 @@ attSessionSelect?.addEventListener('change', () => {
     saveAttPrefs();
     resetAttDraft();
     renderAttList();
+    onsite?.reset();
 });
 
 attTeamSelect?.addEventListener('change', () => {
@@ -864,7 +891,7 @@ attSaveBtn?.addEventListener('click', async () => {
 
 // 저장하지 않고 창을 닫으려 하면 경고
 window.addEventListener('beforeunload', (e) => {
-    if (attChanges().length > 0) {
+    if (attChanges().length > 0 || onsite?.dirty()) {
         e.preventDefault();
         e.returnValue = '';
     }
@@ -1853,6 +1880,9 @@ function renderPrintPreview() {
         // (데이터 계층이 team, team_no 로 정렬해 둔다 — 그게 시트 순서다.
         //  역할은 이름 아래 줄에 나오므로 튜터가 누구인지는 여전히 보인다.)
         const members = getTeamMembers(st.team);
+        // 온라인에서 오시는 분 — 사전 연락으로 배정한 분만 찍는다. 연락 없이 오신 분은 웹에서 체크한다
+        const guests = getOnsiteGuests(st.team, prSessionDate).filter(g => g.planned).map(g => g.member);
+        const lineCount = members.length + guests.length;
 
         // 번호도 시트를 따른다. 전원에게 시트 번호가 있을 때만 그걸 쓰고,
         // 하나라도 비면 통째로 순번(1,2,3…)으로 간다 —
@@ -1878,7 +1908,7 @@ function renderPrintPreview() {
 
         // 미리 찍을 메모. 특이사항에 들어갈 글이 있으면 그 칸을 키우고 줄을 그만큼 낮춘다.
         const { at: tutorAt, onTutor, onNote } = prPlaceMemos(st.team, members, cols.memo);
-        const noteMm = prNoteHeightMm(members.length, onNote);
+        const noteMm = prNoteHeightMm(lineCount, onNote);
         const printed = (list) => list.map(m => `<div class="pr-memo-print">${prMemoHtml(m.text)}</div>`).join('');
 
         const rows = members.map((m, i) => {
@@ -1901,17 +1931,33 @@ function renderPrintPreview() {
                     ${cols.kimbap ? '<td class="pr-c-mark pr-c-wide pr-c-kbapply pr-blank"></td>' : ''}
                     ${cols.memo ? `<td class="pr-c-memo pr-blank">${i === tutorAt ? `<div class="pr-memo-box">${printed(onTutor)}</div>` : ''}</td>` : ''}
                 </tr>`;
+        }).join('') + guests.map(m => {
+            const id = m.id || (String(m.name || '') + String(m.phone || ''));
+            const kb = session.label_norm ? getKimbapDetail(id)[session.label_norm] : null;
+            const hw = getHomeworkList(id).some(h => homeworkSessionKey(h) === sessionKey);
+            return `
+                <tr class="pr-guest">
+                    <td class="pr-c-no"></td>
+                    <td class="pr-c-name">
+                        <span class="pr-name-line">${escapeHtml(m.name)}<span class="pr-phone">${escapeHtml(m.phone)}</span></span><span class="pr-role">온라인 · ${escapeHtml(m.team)}</span>
+                    </td>
+                    <td class="pr-c-mark pr-blank"></td>
+                    ${cols.homework ? `<td class="pr-c-mark">${hw ? '✓' : ''}</td>` : ''}
+                    ${cols.status ? `<td class="pr-c-mark">${kb?.applied === 1 ? 'O' : ''}</td>` : ''}
+                    ${cols.kimbap ? '<td class="pr-c-mark pr-c-wide pr-c-kbapply pr-blank"></td>' : ''}
+                    ${cols.memo ? '<td class="pr-c-memo pr-blank"><div class="pr-memo-box"><div class="pr-memo-print">온라인에서 오신 분</div></div></td>' : ''}
+                </tr>`;
         }).join('');
 
         html += `
             <div class="pr-sheet${prSkip.has(st.team) ? ' pr-skip' : ''}" data-page="${escapeHtml(st.team)}">
                 ${prPickBox(st.team)}
-                <section class="pr-page" style="--pr-row: ${prRowHeightMm(members.length, noteMm)}mm; --pr-note: ${noteMm}mm">
+                <section class="pr-page" style="--pr-row: ${prRowHeightMm(lineCount, noteMm)}mm; --pr-note: ${noteMm}mm">
                 <div class="pr-head">
                     <h2>${escapeHtml(st.team)}</h2>
                     <div class="pr-session">${escapeHtml(sessionLabel)}</div>
                 </div>
-                <div class="pr-sub">${st.location ? escapeHtml(st.location) + ' · ' : ''}인원 ${st.count}명${cols.status ? ` · 김밥 ${st.applied}명` : ''}</div>
+                <div class="pr-sub">${st.location ? escapeHtml(st.location) + ' · ' : ''}인원 ${st.count}명${guests.length ? ` · 온라인에서 ${guests.length}명` : ''}${cols.status ? ` · 김밥 ${st.applied}명` : ''}</div>
                 <table class="pr-table${cols.memo ? '' : ' pr-nomemo'}">
                     <thead><tr>${head}</tr></thead>
                     <tbody>${rows}</tbody>
@@ -3053,6 +3099,7 @@ const SYNC_WARNING_TEXT = {
     // 받기는 했지만 느렸다. 더 느려지면 동기화가 실패한다 — 그 전에 보이게 (평소 7~21초).
     'gas-slow': '⚠️ 시트(GAS) 응답이 느립니다 — 더 느려지면 동기화가 실패합니다.'
         + ' Actions 의 동기화 로그 \'GAS 단계별\' 줄에서 가장 긴 단계의 탭을 확인해 주세요.',
+    'onsite': "⚠️ '온라인현장' 탭을 읽지 못했습니다 — 첫 줄 머리글(ID · 온라인조 · 현장조)을 확인해 주세요.",
     'kimbap:no-sheet': "⚠️ '김밥' 탭을 찾지 못해 김밥 신청이 갱신되지 않습니다.",
     'kimbap:no-header': "⚠️ '김밥' 탭 위 10줄 안에 'ID' 머리글이 없어 김밥 신청이 갱신되지 않습니다.",
 };

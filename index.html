@@ -16,7 +16,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
     <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 
-    <link rel="stylesheet" href="style.css?v=140">
+    <link rel="stylesheet" href="style.css?v=141">
 </head>
 <body>
     <div class="container">
@@ -122,6 +122,12 @@
                         <span class="info-value" id="resultLocation">-</span>
                     </div>
 
+                    <!-- 온라인 조인데 현장조가 정해진 분에게만 -->
+                    <div class="info-row" style="display: none;">
+                        <span class="info-label">현장에 오시면</span>
+                        <span class="info-value" id="resultOnsite">-</span>
+                    </div>
+
                     <div class="info-row">
                         <span class="info-label">김밥</span>
                         <span class="info-value" id="resultLunch"></span>
@@ -189,6 +195,7 @@
                         <div id="teamOutlook" class="team-outlook" style="display:none;"></div>
                         <div id="teamMemberList" class="team-member-list-grid">
                         </div>
+                        <div id="onsiteGuests" class="onsite-guests" hidden></div>
                         <div id="attendanceSaveBar" class="attendance-save-bar" style="display:none;">
                             <span id="attendanceSaveInfo" class="attendance-save-info"></span>
                             <button type="button" id="saveAttendanceBtn" class="attendance-save-btn" disabled>변경 사항 없음</button>
@@ -285,6 +292,6 @@
         </div>
     </div>
 
-<script type="module" src="script.js?v=140"></script>
+<script type="module" src="script.js?v=141"></script>
 </body>
 </html>

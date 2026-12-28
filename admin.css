@@ -1799,3 +1799,39 @@ body.dark-mode .md-close { background: #374151; color: #d1d5db; }
 .action-btn {
     flex-shrink: 0;
 }
+
+/* ==========================================================================
+   출석 관리 — 온라인 → 현장 (scripts/onsite.js)
+   ========================================================================== */
+.att-mode { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 14px; border: 2px solid var(--midnight-blue); border-radius: 12px; overflow: hidden; }
+.att-mode button { min-height: 46px; border: 0; background: var(--white); color: var(--text-dark); font-size: 15px; font-weight: 700; cursor: pointer; }
+.att-mode button.on { background: #1b3b6f; color: #fff; }
+.att-mode button:focus-visible, .on-tg:focus-visible, .on-host:focus-visible { outline: 3px solid #60a5fa; outline-offset: -3px; }
+#attTeamPanel[hidden], #attTeamField[hidden], .onsite-panel[hidden] { display: none; }
+
+.onsite-panel { padding-bottom: 90px; }
+.on-help { margin: 0 2px 12px; font-size: 14px; line-height: 1.6; color: var(--text-dark); }
+.on-sum { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 12px 16px; margin-bottom: 12px; border-radius: 12px; background: var(--white); box-shadow: var(--shadow-sm); font-size: 14px; color: var(--text-dark); }
+.on-card { padding: 2px 16px 6px; border-radius: 16px; background: var(--white); box-shadow: var(--shadow-md); }
+.on-card h4 { margin: 14px 0 8px; font-size: 14px; color: var(--text-dark); }
+.on-row { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(140px, 190px) auto; gap: 4px 12px; align-items: center; padding: 10px 8px; margin: 0 -8px; border-top: 1px solid var(--warm-beige); }
+.on-row.changed { background: rgba(37, 99, 235, 0.07); box-shadow: inset 3px 0 0 #2563eb; }
+.on-who b { font-size: 16px; color: var(--text-dark); }
+.on-who span { margin-left: 5px; font-size: 13px; color: var(--text-light); }
+.on-host { width: 100%; min-height: 44px; padding: 0 8px; border: 2px solid var(--warm-beige); border-radius: 10px; background: var(--white); color: var(--text-dark); font-size: 15px; font-weight: 600; }
+.on-tgs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.on-tg { min-height: 44px; min-width: 108px; padding: 0 8px; border: 1.5px dashed #6b8f82; border-radius: 10px; background: transparent; color: #065f46; font-size: 14px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.on-tg.on { border: 1.5px solid #047857; background: #047857; color: #fff; }
+.on-tg.on.on-planned { border-color: #1d4ed8; background: #1d4ed8; }
+.on-tg:disabled { border: 1.5px solid transparent; background: rgba(120, 120, 120, 0.12); color: var(--text-light); cursor: default; }
+.on-hist { grid-column: 1 / -1; font-size: 13px; color: var(--text-light); }
+.on-hist:empty { display: none; }
+.on-save { min-height: 44px; }
+.att-role.onsite { background: #d1fae5; color: #065f46; }
+body.dark-mode .on-tg { border-color: #7fb8a2; color: #8ee0bf; }
+body.dark-mode .on-tg.on { color: #fff; }
+body.dark-mode .on-tg:disabled { border-color: transparent; color: var(--text-light); }
+@media (max-width: 640px) {
+    .on-row { grid-template-columns: 1fr; gap: 7px; }
+    .on-tg { min-width: 0; }
+}

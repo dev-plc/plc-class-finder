@@ -10,9 +10,17 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
-// 핵심 변경 (v42): 앱에서 김밥 월 신청을 받는다
-//   ⚠️ 만드는 중 (2026-12-28) — 아직 붙여넣지 않는다. 배포된 것은 v41 이다.
-//      기간 고르기 · 안내 메모 · 관리자 확인이 더 들어간다. 다 되면 이 두 줄을 지운다.
+// 핵심 변경 (v42): 온라인 → 현장 참석
+//   - doPost 에 action "onsite" 를 더했다. 온라인 조 성도의 현장조 · 사전 배정 · 현장 참석을
+//     새 탭 '온라인현장' 에 적고(없으면 만든다), 참석이면 출석부(DB) 의 그 칸을 O 로 바꾼다.
+//     무른 참석은 앞 값(칸 메모에 남겨 둔 것)으로 되돌린다. 과제 · - 칸은 덮지 않는다.
+//   - doGet 이 그 탭을 onsite 로 내보낸다 (동기화가 DB 사본을 맞춘다).
+//   - 먼저 DB 에 supabase/onsite.sql 이 있어야 한다. 새 권한은 없다 — 붙여넣고 재배포만 하면 된다.
+//
+// 만드는 중: 앱에서 김밥 월 신청을 받는다
+//   ⚠️ 아직 쓰지 않는다. PLC_KIMBAP_ON 이 false 라 불러도 바로 거절된다 — 관리자 확인이 없는 채로
+//      켜면 이 주소를 아는 누구나 '교육및김밥' 에 쓸 수 있다.
+//      기간 고르기 · 안내 메모 · 관리자 확인이 더 들어간다 (다음 번호로 나간다).
 //   - doPost 에 action "kimbap"(신청 저장) · "kimbapWindow"(관리자 열기 · 닫기) 를 더했다.
 //     '교육및김밥' 탭에 사람이 치던 말(1월 · 교리7 · 교리7만) 그대로 적으므로 '김밥' 탭 수식은 그대로다.
 //   - 먼저 DB 에 supabase/kimbap_signup.sql 이 있어야 한다 (신청 기간 · DB 사본).
@@ -186,7 +194,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 42;   // + 앱에서 김밥 월 신청 (v41: ◎ → O)
+var PLC_GAS_VERSION = 42;   // + 온라인 → 현장 참석 (v41: ◎ → O)
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -629,6 +637,7 @@ function plcRemoveNoonSync() {
 //
 // 신청 기간은 DB(v_kimbap_window)가 정한다. 여기서 달력을 따로 계산하지 않는다.
 // ═══════════════════════════════════════════════════════════════════════════
+var PLC_KIMBAP_ON = false;   // 다 만들기 전에는 켜지 않는다 (파일 머리말)
 var TAB_KIMBAP_LOG = "교육및김밥";
 var PLC_KB_ON = "신청";
 var PLC_KB_OFF = "미신청";
@@ -935,6 +944,242 @@ function plcKimbapWindow_(postData) {
   return { success: true, window: w };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// 온라인 → 현장 참석 (v42)
+//
+// 온라인 조 성도가 현장에 오실 때 어느 조로 가는지 · 언제 왔는지. 원본은 '온라인현장' 탭이다.
+//   ID · 온라인조 · 현장조 · 09/06 · 09/13 …   사람마다 한 줄, 날짜 칸에 간 조
+//   '새A 예정' 사전 연락으로 배정 · '새A 참석' 오셨다 · '새A 예정 · 참석' 연락하고 오셨다
+//   사람이 '새A' 만 적으면 참석으로 읽는다.
+// 현장조 칸이 기억이다 — 한 번 정하면 다음에도 그 조가 뜬다. 온라인조(출석부의 Team)는 바꾸지 않는다.
+//
+// 참석이면 출석부(DB) 의 그 칸도 O 가 된다. **체크하지 않은 것을 결석으로 적는 길은 없다.**
+// ═══════════════════════════════════════════════════════════════════════════
+var TAB_ONSITE = "온라인현장";
+var PLC_ONSITE_WAS = "앞 출석: ";       // 참석으로 바꾸기 전 출석부 값. 무를 때 이것으로 되돌린다
+var PLC_ONSITE_HOST_WAS = "앞 현장조: "; // 튜터가 처음 고른 조를 무를 때 되돌릴 기억
+
+function plcSquash_(v) { return String(v == null ? "" : v).replace(/\s/g, ""); }
+
+function plcOnsiteParse_(raw) {
+  var t = String(raw == null ? "" : raw);
+  var planned = t.indexOf("예정") !== -1, attended = t.indexOf("참석") !== -1;
+  var host = plcSquash_(t.replace(/예정|참석/g, "").replace(/[·,()]/g, ""));
+  if (!host) return null;
+  return { host: host, planned: planned, attended: attended || !planned };
+}
+
+function plcOnsiteText_(v) {
+  if (!v || !(v.planned || v.attended)) return "";
+  return v.host + " " + [v.planned ? "예정" : "", v.attended ? "참석" : ""].filter(Boolean).join(" · ");
+}
+
+function plcOnsiteNote_(note, tag) {
+  var hit = String(note || "").split("\n").filter(function (l) { return l.indexOf(tag) === 0; })[0];
+  return hit === undefined ? null : hit.slice(tag.length).trim();
+}
+
+// 탭을 읽는다. 머리글('id')을 못 찾으면 null
+function plcOnsiteRead_(sheet, tz) {
+  var values = sheet.getDataRange().getValues();
+  for (var r = 0; r < Math.min(PLC_HEADER_SCAN_ROWS, values.length); r++) {
+    var low = values[r].map(function (h) { return plcSquash_(h).toLowerCase(); });
+    var idCol = low.indexOf("id");
+    if (idCol === -1) continue;
+    var days = {}, rows = {}, last = r;
+    values[r].forEach(function (h, c) { var k = plcHeaderKey_(h, tz); if (k && days[k] === undefined) days[k] = c; });
+    for (var i = r + 1; i < values.length; i++) {
+      var id = plcNormalizeId_(values[i][idCol]);
+      if (!id) continue;
+      last = i;
+      if (rows[id] === undefined) rows[id] = i;
+    }
+    return { values: values, headerRow: r, idCol: idCol, homeCol: low.indexOf("온라인조"),
+             hostCol: low.indexOf("현장조"), days: days, rows: rows, lastRow: last, width: values[r].length };
+  }
+  return null;
+}
+
+function plcOnsiteMake_(ss, dayKeys) {
+  var sheet = ss.insertSheet(TAB_ONSITE, ss.getNumSheets());
+  var head = ["ID", "온라인조", "현장조"].concat(dayKeys);
+  sheet.getRange(1, 1, 1, head.length).setNumberFormat("@").setValues([head]).setFontWeight("bold");
+  sheet.getRange(1, 1).setNote("온라인 조 성도가 현장에 오신 기록입니다. 앱(관리자 → 출석 관리 → 온라인 → 현장 · 튜터 화면)이 적습니다.\n"
+    + "날짜 칸: 새A 예정 = 사전 배정 · 새A 참석 = 오심. 손으로 고쳐도 됩니다 (정오 · ⟳ 에 앱으로 갑니다).\n"
+    + "여기서 고친 것은 출석부(DB) 의 O · X 를 바꾸지 않습니다.");
+  sheet.setFrozenRows(1);
+  sheet.setFrozenColumns(3);
+  return sheet;
+}
+
+// { session: 'YYYY-MM-DD', from: 'tutor'|'admin', entries: [{ name, phone, host?, planned?, attended? }] }
+// 안 보낸 값은 그대로 둔다. 잘못된 값이 하나라도 있으면 아무것도 쓰지 않는다.
+function plcOnsiteSave_(postData) {
+  var iso = String(postData.session || "").trim();
+  var im = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!im) throw new Error("session 은 YYYY-MM-DD 형식이어야 합니다: " + iso);
+  var day = im[2] + "/" + im[3];
+  var entries = postData.entries;
+  if (!Array.isArray(entries) || !entries.length) throw new Error("변경할 항목이 없습니다.");
+  if (entries.length > 100) throw new Error("한 번에 100명까지 저장할 수 있습니다.");
+  var isFuture = iso > Utilities.formatDate(new Date(), "Asia/Seoul", "yyyy-MM-dd");
+
+  // ── 출석부(DB)
+  var ss = SpreadsheetApp.openById(SHEET_ID);
+  var tz = Session.getScriptTimeZone();
+  var roster = ss.getSheetByName(TAB_ROSTER);
+  if (!roster) throw new Error("'" + TAB_ROSTER + "' 시트를 찾을 수 없습니다.");
+  var data = roster.getDataRange().getValues(), hr = -1, low = [];
+  for (var r = 0; r < Math.min(PLC_HEADER_SCAN_ROWS, data.length) && hr === -1; r++) {
+    low = data[r].map(function (h) { return plcSquash_(h).toLowerCase(); });
+    if (low.indexOf("id") !== -1) hr = r;
+  }
+  if (hr === -1) throw new Error("'id' 열을 찾을 수 없습니다.");
+  var idCol = low.indexOf("id"), teamCol = low.indexOf("team"), locCol = low.indexOf("location");
+  if (teamCol === -1 || locCol === -1) throw new Error("출석부에서 Team · Location 열을 찾지 못했습니다.");
+  var order = {}, dayKeys = [];                     // 날짜 → 열. 기수가 해를 넘겨도 앞뒤는 열 순서로 안다
+  data[hr].forEach(function (h, c) { var k = plcHeaderKey_(h, tz); if (k && order[k] === undefined) { order[k] = c; dayKeys.push(k); } });
+  if (order[day] === undefined) throw new Error("시트에서 " + day + " 컬럼을 찾지 못했습니다.");
+  var people = {}, hosts = {};                      // hosts: 현장 조만 { 새A: '새A' }
+  for (var i = hr + 1; i < data.length; i++) {
+    var pid = plcNormalizeId_(data[i][idCol]), team = String(data[i][teamCol] || "").trim();
+    var online = /온라인/.test(String(data[i][locCol]));
+    if (pid) people[pid] = { row: i, team: team, online: online };
+    if (pid && team && !online && team !== "미배정") hosts[plcSquash_(team)] = team;
+  }
+
+  // ── 온라인현장
+  var tab = ss.getSheetByName(TAB_ONSITE);
+  var on = tab ? plcOnsiteRead_(tab, tz) : null;
+  if (tab && (!on || on.hostCol === -1)) throw new Error("'" + TAB_ONSITE + "' 탭 첫 줄에 ID · 온라인조 · 현장조 머리글이 있어야 합니다.");
+  var cellOf = function (id, k) { return on && on.rows[id] !== undefined && on.days[k] !== undefined ? on.values[on.rows[id]][on.days[k]] : ""; };
+
+  // 1) 무엇을 쓸지 전부 정한다. 여기까지는 아무것도 바꾸지 않는다
+  var plans = [], notFound = [], seenIds = {};
+  entries.forEach(function (en) {
+    en = en || {};
+    var id = plcNormalizeId_(String(en.name || "") + String(en.phone || ""));
+    var who = people[id];
+    if (!who || seenIds[id]) { if (!who) notFound.push(id); return; }
+    seenIds[id] = 1;
+    if (!who.online) throw new Error("온라인 조 성도가 아닙니다. 위치가 '온라인' 인 분만 적을 수 있습니다.");
+    var was = plcOnsiteParse_(cellOf(id, day));
+    var memory = on && on.rows[id] !== undefined ? String(on.values[on.rows[id]][on.hostCol] || "").trim() : "";
+    var host = was ? was.host : memory;
+    if (en.host !== undefined && en.host !== null) {
+      host = String(en.host).trim();
+      if (host && !hosts[plcSquash_(host)]) throw new Error("현장 조가 아닙니다: " + host.slice(0, 20));
+    }
+    host = hosts[plcSquash_(host)] || host;
+    var now = {
+      host: host,
+      planned: en.planned === undefined ? !!(was && was.planned) : en.planned === true,
+      attended: en.attended === undefined ? !!(was && was.attended) : en.attended === true
+    };
+    var going = now.planned || now.attended;
+    if (going && !host) throw new Error("현장조를 먼저 골라 주세요.");
+    if (now.attended && !(was && was.attended) && isFuture) throw new Error("아직 하지 않은 수업에는 참석을 적을 수 없습니다.");
+    // 더 뒤에 간 기록이 있으면 지난 주차를 고쳐도 기억은 그대로다
+    var later = dayKeys.some(function (k) { return order[k] > order[day] && plcOnsiteParse_(cellOf(id, k)); });
+    var picked = en.host !== undefined && en.host !== null;
+    plans.push({ id: id, who: who, was: was, now: going ? now : null, memory: memory,
+                 newMemory: (going && !later) || (picked && !going) ? host : memory });
+  });
+
+  // 2) 출석부 — 오셨으면 O, 무르면 앞 값으로. 탭보다 먼저 쓴다: 여기서 멈추면 다시 저장해도 된다
+  var kept = [], attToDb = [];
+  plans.forEach(function (p) {
+    var cell = data[p.who.row][order[day]];
+    var cur = cell instanceof Date ? "" : String(cell == null ? "" : cell).trim().toUpperCase();
+    p.attendance = cur;
+    var tabRow = on ? on.rows[p.id] : undefined, tabCol = on ? on.days[day] : undefined;
+    p.note = tabRow !== undefined && tabCol !== undefined && p.was ? tab.getRange(tabRow + 1, tabCol + 1).getNote() : "";
+    p.attWas = plcOnsiteNote_(p.note, PLC_ONSITE_WAS);
+    p.hostWas = plcOnsiteNote_(p.note, PLC_ONSITE_HOST_WAS);
+    var put = null, cameNow = p.now && p.now.attended, cameWas = p.was && p.was.attended;
+    if (cameNow && !cameWas) {
+      if (cur === "O") p.attWas = "O";
+      else if (PLC_LOCKED_STATUS.hasOwnProperty(cur) && cur !== PLC_CARRY) kept.push({ id: p.id, current: cur });
+      else { p.attWas = cur; put = "O"; }
+    } else if (cameWas && !cameNow) {
+      if (cur === "O" && p.attWas !== null && p.attWas !== "O") put = p.attWas;
+      p.attWas = null;
+    }
+    if (put === null) return;
+    var target = roster.getRange(p.who.row + 1, order[day] + 1);
+    target.setValue(put);
+    if (cur === PLC_CARRY || put === PLC_CARRY) target.setNote(plcCarryNote_(target.getNote(), put === "O"));
+    p.attendance = put;
+    attToDb.push({ id: p.id, status: put });
+  });
+
+  // 3) 온라인현장 탭
+  if (!tab && plans.length) { tab = plcOnsiteMake_(ss, dayKeys); on = plcOnsiteRead_(tab, tz); }
+  if (plans.length && on.days[day] === undefined) {
+    on.days[day] = on.width++;
+    tab.getRange(on.headerRow + 1, on.days[day] + 1).setNumberFormat("@").setValue(day);
+  }
+  plans.forEach(function (p) {
+    // 튜터가 잘못 고른 분을 무르면 기억도 앞으로 돌린다. 관리자가 정한 조는 배정을 취소해도 남는다
+    if (!p.now && p.was && p.hostWas !== null && plcSquash_(p.newMemory) === p.was.host) p.newMemory = p.hostWas;
+    var row = on.rows[p.id];
+    if (row === undefined) {
+      if (!p.now && !p.newMemory) return;
+      row = on.rows[p.id] = ++on.lastRow;
+      tab.getRange(row + 1, on.idCol + 1).setNumberFormat("@").setValue(p.id);
+    }
+    if (on.homeCol !== -1) tab.getRange(row + 1, on.homeCol + 1).setValue(p.who.team);
+    if (p.newMemory !== p.memory) tab.getRange(row + 1, on.hostCol + 1).setValue(p.newMemory);
+    if (!p.was && !p.now) return;
+    var lines = [];
+    if (p.now && p.now.attended && p.attWas !== null) lines.push(PLC_ONSITE_WAS + p.attWas);
+    if (p.now && p.was && p.hostWas !== null) lines.push(PLC_ONSITE_HOST_WAS + p.hostWas);
+    if (p.now && !p.was && postData.from === "tutor" && p.memory !== p.newMemory) lines.push(PLC_ONSITE_HOST_WAS + p.memory);
+    tab.getRange(row + 1, on.days[day] + 1).setValue(plcOnsiteText_(p.now)).setNote(lines.join("\n"));
+  });
+
+  // 4) DB 사본. 실패해도 저장은 성공이다 — 출석은 10분 트리거, 이 탭은 정오 · ⟳ 동기화가 맞춘다
+  var dbError = "";
+  try {
+    var refs = plcRefs_();
+    var withUuid = function (list, make) {
+      return list.map(function (x) { return refs.byId[x.id] ? make(x, refs.byId[x.id]) : null; }).filter(Boolean);
+    };
+    var att = withUuid(attToDb, function (x, u) { return { member_id: u, status: x.status }; });
+    if (att.length) plcSbRpc_("set_attendance_batch", { p_session_date: iso, p_entries: att });
+    var vis = withUuid(plans, function (x, u) {
+      return { member_id: u, host: x.newMemory, visit_team: x.now ? x.now.host : "", planned: !!(x.now && x.now.planned), attended: !!(x.now && x.now.attended) };
+    });
+    if (vis.length) plcSbRpc_("set_onsite_batch", { p_session_date: iso, p_entries: vis });
+  } catch (dbErr) {
+    dbError = dbErr.message;
+  }
+
+  return {
+    success: plans.length > 0,
+    updated: plans.length,
+    results: plans.map(function (p) { return { id: p.id, host: p.newMemory, visit: p.now, attendance: p.attendance }; }),
+    notFound: notFound,
+    kept: kept,
+    session: day,
+    dbError: dbError,
+    message: plans.length ? day + " 온라인 → 현장 " + plans.length + "명 저장" : "시트에서 그 분을 찾지 못했습니다."
+  };
+}
+
+// doGet 이 내보내는 모양. 탭이 없으면 null (동기화는 아무것도 지우지 않는다)
+function plcOnsiteExport_(ss, tz) {
+  var tab = ss.getSheetByName(TAB_ONSITE);
+  if (!tab) return null;
+  var on = plcOnsiteRead_(tab, tz);
+  if (!on || on.hostCol === -1) throw new Error("'" + TAB_ONSITE + "' 탭에서 ID · 현장조 머리글을 찾지 못했습니다");
+  return Object.keys(on.rows).map(function (id) {
+    var row = on.values[on.rows[id]], days = {};
+    Object.keys(on.days).forEach(function (k) { var v = plcOnsiteParse_(row[on.days[k]]); if (v) days[k] = v; });
+    return { id: id, host: String(row[on.hostCol] || "").trim(), days: days };
+  });
+}
+
 function doPost(e) {
   var output = ContentService.createTextOutput().setMimeType(ContentService.MimeType.JSON);
   var currentVersion = PLC_GAS_VERSION;
@@ -952,6 +1197,7 @@ function doPost(e) {
         success: r.success, version: currentVersion, message: r.message
       }));
     }
+    if (probe && /^kimbap/.test(probe.action) && !PLC_KIMBAP_ON) return fail("김밥 신청은 아직 앱에서 받지 않습니다.");
     if (probe && probe.action === "kimbapWindow") {
       var kw = plcKimbapWindow_(probe);
       kw.version = currentVersion;
@@ -976,6 +1222,12 @@ function doPost(e) {
       var kb = plcKimbapSave_(postData);
       kb.version = currentVersion;
       return output.setContent(JSON.stringify(kb));
+    }
+
+    if (postData.action === "onsite") {
+      var on = plcOnsiteSave_(postData);
+      on.version = currentVersion;
+      return output.setContent(JSON.stringify(on));
     }
 
     var entries = Array.isArray(postData.batch)
@@ -1548,6 +1800,11 @@ function doGet(e) {
     }
     lap_("roster");
 
+    // 온라인현장 탭 (v42). 여기서 터져도 명단은 나가야 한다
+    var onsite = null, onsiteReason = "";
+    try { onsite = plcOnsiteExport_(ss, tz); } catch (onErr) { onsiteReason = onErr.message; }
+    lap_("onsite");
+
     var noonTrigger = plcEnsureNoonSync_();   // 'ok' | 'installed' | 'error: …' (v38)
     lap_("trigger");
     timings.total = Date.now() - tStart;
@@ -1562,6 +1819,8 @@ function doGet(e) {
       homework: homeworkMap,    // 신규
       sessionLabels: sessionLabels, // { "03/15": "교리1", ... } 출석부의 강의명 행
       kimbapReason: kimbapReason,   // 김밥을 못 읽었으면 왜인지 (v35)
+      onsite: onsite,               // 온라인 → 현장 [{ id, host, days }] · 탭이 없으면 null (v42)
+      onsiteReason: onsiteReason,
       noonTrigger: noonTrigger,     // (v38)
       timings: timings              // 단계별 ms — open·kimbap·homework·links·roster·trigger·total (v39)
     }));

@@ -14,6 +14,10 @@
 //   매주 토요일 밤 9시에도 저절로 내보낸다.
 //   PLC → 보기용 시트 지정 (기수마다 한 번) · 필터 해제
 //
+// 핵심 변경 (v43):
+//   - 이번 주 출석부 만들기 — 그날 현장으로 오신 온라인 성도의 A열에 '온라인 → 현장 새A' 를 미리 적는다
+//     ('온라인현장' 탭에서. 웹앱 doGet v42 가 그 탭을 만든다). 탭이 없으면 예전과 같다.
+//
 // 핵심 변경 (v42):
 //   - 주차별 사본에서 일하는 흐름에 맞췄다. v41 은 늘 출석부(DB) 를 내보내, 사본에 적은 결석 사유가
 //     빠졌다. 보기용에 같은 이름의 탭이 있으면 메모 없는 것으로 바꿔 버리기까지 했다.
@@ -35,7 +39,7 @@
 //   IMPORTRANGE 가 약 8,000개 쌓였다. 시트를 여는 데만 2~3분이 걸려 동기화가 실패했다.
 //   보관본은 다른 파일에, 값으로만 남긴다. 작업 시트에 두는 주차별 사본도 값만이라 수식이 늘지 않는다.
 
-var ARC_VERSION = 42;   // 머리말의 '핵심 변경' 과 같이 올린다
+var ARC_VERSION = 43;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 var ARC_PROP_PREFIX = 'PLC_ARCHIVE_TARGET:';   // + 기수 ID → 보기용 스프레드시트 ID
 var ARC_WEEKLY_FN   = 'plcArchiveWeekly';
@@ -149,6 +153,7 @@ function plcWeekMake() {
     if (src.values.length >= first) {
       copy.getRange(first, ARC_NOTE_COL, src.values.length - first + 1, 1).clearContent().clearNote();
     }
+    var onsite = arcFillOnsite_(ss, copy, src, pick.session);
     copy.getRange(ARC_PICK_CELL).setValue(pick.session.label);
     copy.setName(name);
   } catch (e) {
@@ -158,11 +163,45 @@ function plcWeekMake() {
   ss.setActiveSheet(copy);
   ss.moveActiveSheet(src.sheet.getIndex() + 1);         // 출석부(DB) 바로 옆
   ui.alert('이번 주 출석부 만들기',
-    "'" + name + "' 을 만들었습니다.\n\n" +
+    "'" + name + "' 을 만들었습니다.\n" +
+    (onsite ? '온라인에서 현장으로 오신 ' + onsite + '명은 A열에 적어 두었습니다. 사유를 이어서 적으셔도 됩니다.\n' : '') + '\n' +
     '1. A열에 결석 사유 · 특이사항을 적으세요.\n' +
     '2. 다 적으면 이 탭에서 PLC → 보기용으로 내보내기.\n\n' +
     '⚠️ 출석(O · X)은 출석부(DB) 에서 고치세요. 이 사본에서 고친 출석은 앱에 반영되지 않습니다.', ui.ButtonSet.OK);
   return name;
+}
+
+// '온라인현장' 탭에 그날 '참석' 으로 적힌 분의 A열에 메모를 단다. 적은 사람 수를 돌려준다.
+// 칸 모양은 웹앱 doGet.js 의 plcOnsiteParse_ 와 같다: '새A 예정' · '새A 참석' · '새A 예정 · 참석' · (손으로) '새A'
+function arcFillOnsite_(ss, copy, src, session) {
+  var tab = ss.getSheetByName('온라인현장');
+  if (!tab) return 0;
+  var id_ = function (v) { return String(v == null ? '' : v).normalize('NFC').replace(/[^0-9A-Za-z가-힣]/g, ''); };
+  var idColOf = function (row) { return row.map(function (h) { return String(h).trim().toLowerCase(); }).indexOf('id'); };
+  var tz = Session.getScriptTimeZone();
+  var rows = tab.getRange(1, 1, Math.max(tab.getLastRow(), 1), Math.max(tab.getLastColumn(), 1)).getValues();
+  var head = -1, idCol = -1, dayCol = -1;
+  for (var i = 0; i < Math.min(10, rows.length) && head === -1; i++) {
+    idCol = idColOf(rows[i]);
+    if (idCol !== -1) head = i;
+  }
+  if (head === -1) return 0;
+  rows[head].forEach(function (h, c) { if (dayCol === -1 && arcMMDD_(h, tz) === session.key) dayCol = c; });
+  if (dayCol === -1) return 0;
+  var went = {};
+  for (var r = head + 1; r < rows.length; r++) {
+    var text = String(rows[r][dayCol] || ''), id = id_(rows[r][idCol]);
+    var team = text.replace(/예정|참석/g, '').replace(/[·,()\s]/g, '');
+    if (id && team && (text.indexOf('참석') !== -1 || text.indexOf('예정') === -1)) went[id] = team;
+  }
+  var hr = src.layout.headerRowIdx, rid = idColOf(src.values[hr]), n = 0;
+  for (var k = hr + 1; k < src.values.length; k++) {
+    var hit = went[id_(src.values[k][rid])];
+    if (!hit) continue;
+    copy.getRange(k + 1, ARC_NOTE_COL, 1, 1).setValue('온라인 → 현장 ' + hit);
+    n++;
+  }
+  return n;
 }
 
 // ============================================================================
