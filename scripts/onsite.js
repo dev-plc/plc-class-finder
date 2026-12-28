@@ -6,7 +6,7 @@
 // GAS 에도 '안 왔다' 를 출석부에 적는 길이 없다 (무르면 앞 값으로 되돌릴 뿐이다).
 import {
     getOnlineMembers, getHostTeams, getOnsite, getOnsiteGuests, saveOnsite, getSessionKey, isOnlineLocation, getTeamMembers,
-} from './members-data.js?v=141';
+} from './members-data.js?v=142';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -121,11 +121,15 @@ export function createOnsiteAdmin(root, getDate) {
 // ============================================================================
 // 튜터 — 조원 명단 아래
 //
-// 그 조로 정해진 분은 늘 보이고, 연락 없이 처음 오신 분은 이름을 골라 더한다.
+// 그 조로 정해진 분은 늘 보이고, 연락 없이 처음 오신 분은 이름을 적어 찾는다.
+// **온라인 성도 명단을 펼쳐 놓지 않는다.** 이름 + 뒤 4자리는 본인 조회에 쓰는 값이라, 다른 조 튜터에게
+// 목록으로 보이면 남의 출결까지 열린다. 뒤 4자리는 같은 이름이 둘 이상일 때만 붙인다.
 // ============================================================================
 export function createOnsiteGuests(root, onChange) {
-    let team = '', date = '', added = [], held = null;
+    let team = '', date = '', added = [], held = null, query = '';
 
+    const squash = (v) => String(v || '').normalize('NFC').replace(/\s+/g, '');
+    const label = (m) => m.name + (getOnlineMembers().filter(x => squash(x.name) === squash(m.name)).length > 1 ? `(${m.phone})` : '');
     const boxes = () => [...root.querySelectorAll('input[data-guest]')];
     const edits = () => boxes().filter(b => b.checked !== (b.dataset.was === '1'));
 
@@ -137,33 +141,62 @@ export function createOnsiteGuests(root, onChange) {
         const listed = new Set(guests.map(g => g.member._uuid));
         added = added.filter(u => !listed.has(u));
         const all = [...guests, ...added.map(u => ({ member: online.find(m => m._uuid === u), planned: false, attended: false }))].filter(g => g.member);
-        // 그날 다른 조로 이미 적힌 분은 고를 수 없다 — 그 조 튜터의 체크를 말없이 옮기게 된다
-        const free = online.filter(m => !listed.has(m._uuid) && !added.includes(m._uuid) && !getOnsite(m).visits.some(v => v.date === date));
         root.innerHTML = `
             <div class="guest-head"><b>온라인에서 오신 분</b>
                 <span>오신 분만 체크하세요. 체크하지 않아도 <strong>결석으로 처리되지 않습니다.</strong></span></div>
             ${all.map(({ member: m, planned, attended }) => `
                 <label class="guest-item"><input type="checkbox" class="guest-check" data-guest="${m._uuid}" data-was="${attended ? 1 : 0}"
                     ${(keep.has(m._uuid) ? keep.get(m._uuid) : attended || added.includes(m._uuid)) ? 'checked' : ''}>
-                    <span class="guest-name">${esc(m.name)}(${esc(m.phone)})</span>
+                    <span class="guest-name">${esc(label(m))}</span>
                     <span class="guest-tag${planned ? ' planned' : ''}">${planned ? '사전 연락' : '온라인 ' + esc(m.team)}</span></label>`).join('')}
-            ${free.length ? `<div class="guest-add"><select aria-label="온라인 성도 더하기"><option value="">+ 다른 분이 오셨으면 이름 고르기</option>
-                ${free.map(m => `<option value="${m._uuid}">${esc(m.name)}(${esc(m.phone)}) · ${esc(m.team)}</option>`).join('')}</select></div>` : ''}`;
+            <div class="guest-add"><input type="text" class="guest-find" value="${esc(query)}" placeholder="다른 분이 오셨으면 이름 입력"
+                aria-label="온라인에서 오신 분 이름으로 찾기" autocomplete="off" enterkeyhint="search">
+                <div class="guest-found" aria-live="polite"></div></div>`;
+        found();
     }
 
-    root.addEventListener('change', e => {
-        if (e.target.matches('.guest-add select') && e.target.value) {
-            const keep = new Map(boxes().map(b => [b.dataset.guest, b.checked]));
-            added.push(e.target.value);
-            draw(keep);
-        }
+    // 결과 칸만 바꾼다. 입력 칸까지 다시 그리면 한글 조합이 끊긴다.
+    function found() {
+        const out = root.querySelector('.guest-found'), key = squash(query);
+        if (!key) { out.innerHTML = ''; return; }
+        const say = (t) => { out.innerHTML = `<p class="guest-say">${t}</p>`; };
+        if (key.length < 2) return say('이름을 두 글자 이상 적어 주세요.');
+        const hits = getOnlineMembers().filter(m => squash(m.name).includes(key));
+        if (!hits.length) return say('온라인 조에 없는 이름입니다. 관리자에게 알려 주세요.');
+        const listed = new Set(boxes().map(b => b.dataset.guest));
+        out.innerHTML = hits.map(m => {
+            // 그날 다른 조로 이미 적힌 분은 고를 수 없다 — 그 조 튜터의 체크를 말없이 옮기게 된다
+            const why = listed.has(m._uuid) ? '위 목록에 있습니다. 거기서 체크해 주세요.'
+                : getOnsite(m).visits.some(v => v.date === date) ? '이미 다른 조에 적혀 있습니다. 관리자에게 알려 주세요.' : '';
+            const who = `<b>${esc(label(m))}</b> · ${esc(m.team)}`;
+            return why ? `<p class="guest-say">${who}<br>${why}</p>`
+                : `<button type="button" class="guest-pick" data-pick="${m._uuid}"><span>${who}</span><span>+ 추가</span></button>`;
+        }).join('');
+    }
+
+    function pick(uuid) {
+        const keep = new Map(boxes().map(b => [b.dataset.guest, b.checked]));
+        added.push(uuid);
+        query = '';
+        draw(keep);
         onChange();
+    }
+
+    root.addEventListener('input', e => { if (e.target.matches('.guest-find')) { query = e.target.value; found(); } });
+    root.addEventListener('change', e => { if (e.target.matches('.guest-check')) onChange(); });
+    root.addEventListener('click', e => { const b = e.target.closest('.guest-pick'); if (b) pick(b.dataset.pick); });
+    root.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' || e.isComposing || !e.target.matches('.guest-find')) return;
+        e.preventDefault();
+        const only = root.querySelectorAll('.guest-pick');
+        if (only.length === 1) pick(only[0].dataset.pick);
     });
 
     return {
         show(t, d) {
             const keep = held && t === team && d === date ? held : null;
             if (!keep) added = [];
+            if (t !== team || d !== date) query = '';
             held = null; team = t; date = d;
             draw(keep || new Map());
         },
@@ -171,14 +204,14 @@ export function createOnsiteGuests(root, onChange) {
         hold() { held = new Map(edits().map(b => [b.dataset.guest, b.checked])); },
         changes: () => edits().length,
         checked: () => boxes().filter(b => b.checked).length,
-        lock(on) { root.querySelectorAll('input, select').forEach(x => { x.disabled = on; }); },
+        lock(on) { root.querySelectorAll('input, button').forEach(x => { x.disabled = on; }); },
         async save() {
             const list = edits();
             if (!list.length) return { success: true, updated: 0 };
             const res = await saveOnsite(list.map(b => ({
                 memberUuid: b.dataset.guest, attended: b.checked, ...(b.checked ? { host: team } : {}),
             })), date, 'tutor');
-            if (res.success) { added = []; draw(); }
+            if (res.success) { added = []; query = ''; draw(); }
             return res;
         },
     };

@@ -1840,11 +1840,17 @@ body.dark-mode .team-session-note {
 .guest-tag { flex: none; padding: 2px 7px; border-radius: 4px; background: #e2e8f0; color: #334155; font-size: calc(12px * var(--font-scale, 1)); font-weight: 600; }
 .guest-tag.planned { background: #1d4ed8; color: #fff; }
 .guest-add { padding: 8px; border-top: 1px solid #cfe5da; }
-.guest-add select { width: 100%; min-height: 44px; padding: 0 8px; border: 1.5px dashed #6b8f82; border-radius: 8px; background: transparent; color: #065f46; font-size: calc(14px * var(--font-scale, 1)); font-weight: 700; }
-.guest-add option { color: #1f2937; background: #fff; }
+.guest-add .guest-find { box-sizing: border-box; width: 100%; min-height: 44px; margin: 0; padding: 0 12px; border: 1.5px solid #6b8f82; border-radius: 8px; background: #fff; color: #1f2937; font-size: calc(16px * var(--font-scale, 1)); font-weight: 600; }
+.guest-add .guest-find::placeholder { color: #55706a; opacity: 1; font-weight: 600; }
+.guest-pick { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 46px; margin-top: 6px; padding: 6px 12px; border: 1.5px solid #047857; border-radius: 8px; background: #fff; color: #1f2937; font-size: calc(15px * var(--font-scale, 1)); text-align: left; cursor: pointer; }
+.guest-pick span:last-child { flex: none; color: #047857; font-weight: 700; }
+.guest-say { margin: 8px 4px 2px; font-size: calc(14px * var(--font-scale, 1)); line-height: 1.5; color: #334155; }
 body.dark-mode .onsite-guests { background: #1f2f35; border-color: #3f6358; }
 body.dark-mode .guest-head { background: #24403a; }
-body.dark-mode .guest-head b, body.dark-mode .guest-add select { color: #8ee0bf; }
+body.dark-mode .guest-head b, body.dark-mode .guest-pick span:last-child { color: #8ee0bf; }
+body.dark-mode .guest-add .guest-find, body.dark-mode .guest-pick { background: #17242a; border-color: #6fae98; color: #f0ede6; }
+body.dark-mode .guest-add .guest-find::placeholder { color: #b5c7c1; }
+body.dark-mode .guest-say { color: #d5dde5; }
 body.dark-mode .guest-head span { color: #d5dde5; }
 body.dark-mode .guest-item, body.dark-mode .guest-add { border-color: #3a524b; }
 body.dark-mode .guest-name { color: #f0ede6; }
