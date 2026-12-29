@@ -9,6 +9,9 @@
 // 이 파일은 배포가 필요 없다. 메뉴·편집기·트리거 실행은 늘 저장된 최신 코드가 돈다.
 // (배포는 URL 로 부르는 웹 앱에만 필요하다 — 그건 doGet.js 쪽 이야기다)
 //
+// 핵심 변경 (v48):
+//   - 메뉴에 '일정 맞추기' (switchCohort.js v52 의 plcScheduleAlign). 연결 점검이 switchCohort v52 를 기대한다.
+//
 // 핵심 변경 (v47):
 //   - 메뉴에 '기수 전환' (새 파일 switchCohort.js — 같은 프로젝트에 붙인다): 다음 기수 준비 탭 · 지난 기록 넣기 ·
 //     기수 바꾸기. 'DB에서 출석 가져오기' 는 그 안의 예비로 옮겼다 — 이제 ◎ 가 처음부터 시트에 적혀 쓸 일이 없다.
@@ -169,13 +172,13 @@ function pullNormalizeId_(v) {
     .replace(/[^0-9A-Za-z\uAC00-\uD7A3]/g, "");
 }
 
-var PLC_PULL_VERSION = 47;   // 머리말의 '핵심 변경' 과 같이 올린다
+var PLC_PULL_VERSION = 48;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 // 같은 프로젝트의 다른 파일들이 지금 몇 번이어야 하는가.
 // ⚠️ homeworkToAttendance.js 의 HTA_VERSION · checkHomeworkIds.js 의 CHK_VERSION ·
 //    archiveAttendance.js 의 ARC_VERSION · switchCohort.js 의 SWC_VERSION 을 올리면 여기 숫자도 같이 올린다.
 //    그래야 연결 점검이 옛 파일을 알아본다.
-var PLC_SHEET_EXPECTED = { homeworkToAttendance: 39, checkHomeworkIds: 37, archiveAttendance: 43, switchCohort: 47 };
+var PLC_SHEET_EXPECTED = { homeworkToAttendance: 39, checkHomeworkIds: 37, archiveAttendance: 43, switchCohort: 52 };
 
 // 시트 프로젝트 다섯 파일의 버전. 옛 번호이거나 없는 파일이 있으면 그 파일을 다시 붙여넣는다.
 function plcSheetVersions_() {
@@ -277,6 +280,7 @@ function plcAddMenu() {
       .addItem('필터 해제', 'plcAbsenceFilterClear')
       .addItem('보기용으로 내보내기', 'plcArchiveNow')
       .addItem('보기용 시트 지정 (기수마다 한 번)', 'plcArchiveSetTarget')
+      .addItem('일정 맞추기 (3 · 4행을 고친 뒤)', 'plcScheduleAlign')
       .addSeparator()
       .addItem('연결 점검', 'plcCheckKey')
       .addItem('과제 아이디 점검', 'plcCheckHomeworkIds')
