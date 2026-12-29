@@ -40,13 +40,13 @@ GAS 재배포 · 앱 배포 · 시크릿 변경은 필요 없습니다.
 출석부 시트 → 확장 프로그램 → Apps Script (메뉴가 있는 **시트에 붙은** 프로젝트. 웹앱 프로젝트가 아닙니다)
 
 - [x] 새 파일 **`switchCohort`** ← 저장소의 `scripts/gas/switchCohort.js`
-- [x] **`dbPull`** 내용 바꾸기 ← `scripts/gas/pullAttendance.js` (파일 이름이 다릅니다. 새로 만들지 않습니다)
+- [x] **`dbPull`** 내용 바꾸기 ← `scripts/gas/dbPull.js`
 - [x] **`checkHomeworkIds`** 내용 바꾸기 ← `scripts/gas/checkHomeworkIds.js`
 - [x] 저장 → 시트 새로고침 → **PLC → 연결 점검** 첫 줄이
-      `pullAttendance v47 · homeworkToAttendance v39 · checkHomeworkIds v37 · archiveAttendance v43 · switchCohort v47 ✅`
+      `dbPull v47 · homeworkToAttendance v39 · checkHomeworkIds v37 · archiveAttendance v43 · switchCohort v47 ✅`
 - [x] `switchCohort` v51 (2026-12-29) — 이어 듣는 분을 저절로 옮기고, 새 `하차` · `수료자` 탭까지 만드는 판. 이 판으로 원본을 바꿨습니다
-- [ ] **`switchCohort` v52 · `dbPull`(pullAttendance) v48** — **PLC → 일정 맞추기** 메뉴가 생깁니다. 두 파일의 내용을 바꾸고 저장 → 시트 새로고침 →
-      연결 점검 첫 줄이 `pullAttendance v48 · … · switchCohort v52 ✅`. 그 뒤 **일정 맞추기** 를 한 번 눌러 `이미 모두 맞습니다` 가 나오는지 봅니다
+- [ ] **`switchCohort` v52 · `dbPull` v49** — **PLC → 일정 맞추기** 메뉴가 생깁니다. 두 파일의 내용을 바꾸고 저장 → 시트 새로고침 →
+      연결 점검 첫 줄이 `dbPull v49 · … · switchCohort v52 ✅` (맨 앞이 `pullAttendance v47` 이면 `dbPull` 을 아직 안 바꾼 것이라 메뉴가 안 보입니다). 그 뒤 **일정 맞추기** 를 한 번 눌러 `이미 모두 맞습니다` 가 나오는지 봅니다
 
 ### 사본에서 연습하기 (처음 한 번)
 

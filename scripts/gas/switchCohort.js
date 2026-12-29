@@ -1,10 +1,10 @@
 // 기수 전환 — 시트에 붙은 프로젝트용
 //
 // 붙이는 곳: 출석부 스프레드시트 → 확장 프로그램 → Apps Script → 새 파일 'switchCohort'.
-//   dbPull(pullAttendance.js) · archiveAttendance.js 와 **같은 프로젝트**에 있어야 한다.
+//   dbPull.js · archiveAttendance.js 와 **같은 프로젝트**에 있어야 한다.
 //   웹앱 프로젝트(doGet.js)가 아니다. 재배포는 필요 없다 — 저장만 하면 된다.
 //
-// PLC → 기수 전환 (메뉴는 pullAttendance.js 의 plcAddMenu). 차례는 COHORT_SWITCH.md:
+// PLC → 기수 전환 (메뉴는 dbPull.js 의 plcAddMenu). 차례는 COHORT_SWITCH.md:
 //   1. 다음 기수 준비 탭     '4기 준비' 탭을 만들고 출석부(DB) 에 남아 있는 분들을 옮겨 적는다. 거기서 명단 · 일정을 짠다
 //   2. 지난 기록 넣기        지난 기수들의 기록을 강의 이름에 맞춰 준비 탭에 채운다 (◎ · X · 과제)
 //   3. 기수 바꾸기           3기를 '미수료자(3기)' 로 보관하고 출석부(DB) 를 준비 탭의 내용으로 바꾼다. '수료자(4기)' · '하차' 탭도 만든다

@@ -1,12 +1,12 @@
 // 출석부 보관 · 결석자 확인 — 시트에 붙은 프로젝트용
 //
 // 붙이는 곳: 출석부 스프레드시트 → 확장 프로그램 → Apps Script →
-//   pullAttendance.js · homeworkToAttendance.js · checkHomeworkIds.js 가 있는 **그 프로젝트**에 새 파일로.
+//   dbPull.js · homeworkToAttendance.js · checkHomeworkIds.js 가 있는 **그 프로젝트**에 새 파일로.
 //   웹앱 프로젝트(doGet.js)가 아니다. 재배포는 필요 없다 — 저장만 하면 된다.
-//   이 파일은 pullAttendance.js 의 도우미(sbGet_ · sbGetAll_ · plcSheetMatchesCohort_ · pullTargets_ ·
+//   이 파일은 dbPull.js 의 도우미(sbGet_ · sbGetAll_ · plcSheetMatchesCohort_ · pullTargets_ ·
 //   plcLog_)를 쓴다. 같은 프로젝트에 있어야 한다.
 //
-// 한 주의 흐름 (메뉴는 pullAttendance.js 의 plcAddMenu):
+// 한 주의 흐름 (메뉴는 dbPull.js 의 plcAddMenu):
 //   1. PLC → 이번 주 출석부 만들기     — 출석부(DB) 의 사본 '출석부(강의명)' 을 이 시트에 만든다 (값만, A열 메모는 비움)
 //   2. 그 탭 A열에 종이 출석부의 결석 사유 · 특이사항을 적는다
 //   3. PLC → 결석자·특이사항 확인      — A열 메모가 있거나 그 강의가 X · 과제 · 돌봄 인 사람만
@@ -469,9 +469,9 @@ function arcToast_(ss, msg) {
 // 도우미
 // ============================================================================
 
-// 활성 기수 ID (DB 의 cohorts.is_active) — pullAttendance.js 의 sbGet_ 를 쓴다
+// 활성 기수 ID (DB 의 cohorts.is_active) — dbPull.js 의 sbGet_ 를 쓴다
 function arcCohortId_() {
-  if (typeof sbGet_ !== 'function') throw new Error('pullAttendance.js 가 같은 프로젝트에 있어야 합니다.');
+  if (typeof sbGet_ !== 'function') throw new Error('dbPull.js 가 같은 프로젝트에 있어야 합니다.');
   var c = sbGet_('cohorts?select=id&is_active=is.true&order=started_at.desc.nullslast&limit=1');
   if (!c.length) throw new Error('활성 기수가 지정돼 있지 않습니다 (cohorts.is_active).');
   return c[0].id;
@@ -536,7 +536,7 @@ function arcLatestSession_(layout, today) {
   return best;
 }
 
-// 날짜 머리글 → MM/DD (pullAttendance.js 의 toMMDD_ 와 같은 규칙, 이 파일만으로도 돌게 따로 둔다)
+// 날짜 머리글 → MM/DD (dbPull.js 의 toMMDD_ 와 같은 규칙, 이 파일만으로도 돌게 따로 둔다)
 function arcMMDD_(raw, tz) {
   var v = (raw instanceof Date ? Utilities.formatDate(raw, tz, 'MM/dd') : String(raw)).trim();
   var pad = function (n) { return ('0' + n).slice(-2); };

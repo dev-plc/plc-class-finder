@@ -1368,7 +1368,7 @@ const attRows = attendance
     // ⚠️ 이 변환은 기수 첫 구축(IMPORT_ATTENDANCE)에서만 한다.
     //    평소 경로에도 걸면 10분 트리거와 10분마다 서로 되돌린다 —
     //    트리거는 PLC_PUSH_ALLOWED 대로 O 를 O 로 올리기 때문이다
-    //    (gas/pullAttendance.js). 어차피 이 변환이 필요한 자리는
+    //    (gas/dbPull.js). 어차피 이 변환이 필요한 자리는
     //    지난 기수 시트를 옮겨 담는 첫 구축뿐이다 (COHORT_SWITCH.md 2·3단계).
     if (IMPORT_ATTENDANCE && a.session_date > todayIso && st.toUpperCase() === 'O') {
       return { member_id: uuid, session_date: a.session_date, status: '◎' };

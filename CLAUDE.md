@@ -101,8 +101,10 @@ doGet 의 기간 · 상태를 본다.
   ('대시보드' B1 · B3 가 이미 없는 탭을 자기 파일에서 8번 가져오고 있었다)
 - 여전히 느리면 다음 후보: '교육및김밥' B열(1,239행이 행마다 출석부 ID 열 전체에 정규식) · '김밥' 1~2행(큰 수식 38개)
 
-**시트에 붙은 프로젝트에서 `pullAttendance.js` 의 파일 이름은 `dbPull` 이다.** 붙여넣기를 안내할 때 그 이름으로 말한다.
-`pullAttendance` 라는 파일을 새로 만들면 같은 함수가 두 벌이 되고, 옛 쪽이 조용히 이길 수 있다.
+**시트에 붙은 프로젝트의 파일은 저장소와 이름이 같다** (`dbPull` · `homeworkToAttendance` · `checkHomeworkIds` · `archiveAttendance` · `switchCohort`).
+`dbPull` 은 2026-12-29 까지 저장소에서 `pullAttendance.js` 였다 — 이름이 둘이라 붙여넣기를 빠뜨린 일이 있어 맞췄다. 붙여넣기 안내 · 보내는 파일 · 문서에서
+늘 `dbPull` 이라고 한다. `pullAttendance` 라는 파일을 새로 만들면 같은 함수가 두 벌이 되고, 옛 쪽이 조용히 이길 수 있다.
+**메뉴 항목은 `dbPull` 에 있다** — 다른 파일에 메뉴로 부를 기능을 더하면 `dbPull` 도 같이 붙여야 보인다
 
 **배포 번호와 코드 번호는 다르다.** Apps Script 배포 · 실행 화면의 '버전 40' 은 배포할 때마다 1씩 느는
 **배포 번호**이고, 코드의 `PLC_GAS_VERSION`(동기화 로그 첫 줄 `GAS vNN`)과 상관이 없다.
@@ -249,7 +251,7 @@ X     결석
   그걸 쓴다. 손으로 세 곳을 맞추던 시절에 하나를 빠뜨리면 다음 기수 이월 때가
   되어서야 조용히 드러났다
 - 값을 하나 더 늘리려면 **화이트리스트 세 곳**을 같이 연다:
-  `rpc_attendance.sql` · `gas/doGet.js` · `gas/pullAttendance.js`
+  `rpc_attendance.sql` · `gas/doGet.js` · `gas/dbPull.js`
   (뒤 둘은 **재배포**해야 한다. 안 하면 그 값이 조용히 건너뛰어진다)
 
 GAS 웹앱은 `application/json` 을 받으면 preflight 때문에 CORS 로 막힌다.

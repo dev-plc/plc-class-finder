@@ -107,7 +107,7 @@ scripts/
   sw-update.js          새 버전 감지 → 리로드
   sync-sheet-to-db.mjs  시트 → DB 동기화 (Actions 에서 실행)
   carry-over-attendance.mjs  지난 기수 이수분 ◎ 이월
-  gas/                  Apps Script 원본 (doGet.js · pullAttendance.js)
+  gas/                  Apps Script 원본 (doGet.js · dbPull.js)
 
 supabase/
   schema.sql · views.sql · rpc_attendance.sql

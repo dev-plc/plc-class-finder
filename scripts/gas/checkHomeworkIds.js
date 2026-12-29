@@ -1,12 +1,12 @@
 // 과제 아이디 점검 — 시트에 붙은 프로젝트용 (DGfinder v29 에서 가져왔다)
 //
 // 붙이는 곳: 출석부 스프레드시트 → 확장 프로그램 → Apps Script →
-//   pullAttendance.js · homeworkToAttendance.js 가 있는 **그 프로젝트**에 새 파일로.
+//   dbPull.js · homeworkToAttendance.js 가 있는 **그 프로젝트**에 새 파일로.
 //   웹앱 프로젝트(doGet.js)가 아니다. 재배포는 필요 없다 — 저장만 하면 된다.
 //   이 파일은 homeworkToAttendance.js 의 도우미(normalizeString · htaReadRosterLayout_ ·
 //   htaFindHomeworkCols_ · htaHomeworkId_)를 쓴다. 같은 프로젝트에 있어야 한다.
 //
-// 메뉴: PLC → 과제 아이디 점검  (pullAttendance.js 의 plcAddMenu)
+// 메뉴: PLC → 과제 아이디 점검  (dbPull.js 의 plcAddMenu)
 //
 // 핵심 변경 (v37):
 //   - 해를 넘기는 기수의 1월에 기수 시작을 엉뚱한 해로 잡던 것 (chkCohortStart_). 날짜 하나씩 '오늘보다 뒤면 작년'

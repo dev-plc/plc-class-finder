@@ -71,7 +71,7 @@
 //   결과는 같은 '출석 인정' 이되 규정대로 세어진다.
 //
 //   ⚠️ 이 값이 DB 까지 가려면 Supabase 의 views.sql · rpc_attendance.sql 과
-//      pullAttendance.js 의 PLC_PUSH_ALLOWED 가 '과제' 를 알아야 한다.
+//      dbPull.js 의 PLC_PUSH_ALLOWED 가 '과제' 를 알아야 한다.
 //      셋 중 하나라도 옛것이면 그 칸이 조용히 건너뛰어진다.
 //
 // ── 시트 배치는 찾아서 쓴다 ────────────────────────────────────────────────
@@ -83,7 +83,7 @@
 //   열을 하나 끼워 넣는 것만으로 그렇게 된다. 그래서 찾아서 쓴다.
 
 var HTA_VERSION = 39;   // 머리말의 '핵심 변경' 과 같이 올린다
-                        // ⚠️ 올리면 pullAttendance.js 의 PLC_SHEET_EXPECTED 도 같이 올린다
+                        // ⚠️ 올리면 dbPull.js 의 PLC_SHEET_EXPECTED 도 같이 올린다
 
 var HTA_STATUS_MAKEUP    = '과제';
 var HTA_TAB_HOMEWORK     = '과제';

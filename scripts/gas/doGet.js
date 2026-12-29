@@ -58,7 +58,7 @@
 // 핵심 변경 (v38): 기수 표식을 없앤다 · 정오 트리거를 스스로 깐다
 //   - 출석부 위쪽의 '3기' 표식을 더 읽지 않는다 (cohortHint 응답도 뺐다). 사람이 적는
 //     칸이라 집계 숫자에 덮여 2주 동안 조용히 꺼져 있었다 (2026-11). 그 자리는
-//     동기화(sync-sheet-to-db.mjs)와 시트 프로젝트(pullAttendance.js)의 '기수 검사' 가
+//     동기화(sync-sheet-to-db.mjs)와 시트 프로젝트(dbPull.js)의 '기수 검사' 가
 //     시트 날짜 · 주차 이름 · 명단을 그 기수의 DB 와 맞대 보는 것으로 대신한다.
 //   - doGet 이 불릴 때마다 정오 동기화 트리거가 있는지 보고 없으면 깐다
 //     (plcEnsureNoonSync_). plcInstallNoonSync 를 사람이 돌려야 하던 그 한 번이 빠져
@@ -88,7 +88,7 @@
 //
 // 핵심 변경 (v33): v32 의 '⟳ 가 출석까지' 를 물린다
 //   GAS 프로젝트가 둘이라는 것을 몰랐다. 웹앱(이 파일)은 독립 프로젝트이고
-//   pullAttendance.js 는 스프레드시트에 붙은 프로젝트에 있다. 전역을 공유하지
+//   dbPull.js 는 스프레드시트에 붙은 프로젝트에 있다. 전역을 공유하지
 //   않으므로 pushAttendanceToDb 가 여기서는 존재하지 않는다.
 //   typeof 가드가 걸려 '출석은 건너뜀' 만 매번 붙었다 — 설계상 정상인 상황을
 //   경고처럼 보이게 하므로 기능째로 뺀다.
@@ -110,7 +110,7 @@
 //
 // 핵심 변경 (v31): 출결 값 '과제' 를 화이트리스트에 넣는다
 //   결석했지만 과제·소감문으로 메운 주차를 ◎ 와 가르기 위해 새로 둔 값이다.
-//   ⚠️ 짝이 되는 pullAttendance.js 의 PLC_PUSH_ALLOWED 도 같이 열어야 한다.
+//   ⚠️ 짝이 되는 dbPull.js 의 PLC_PUSH_ALLOWED 도 같이 열어야 한다.
 //      시트의 '과제' 를 DB 로 올리는 것은 그쪽(pushAttendanceToDb)이고,
 //      여기 PLC_ALLOWED_STATUS 는 앱이 쓸 때만 쓰인다 — 앱은 '과제' 를 보내지
 //      않으므로(화면에서 잠겨 있다) 이 파일만 고치면 아무것도 달라지지 않는다.
@@ -306,7 +306,7 @@ function findRecentPastSessionCol_(headers, todayNorm) {
 // 그래서 2 의 실패는 저장 실패로 치지 않는다.
 // ═══════════════════════════════════════════════════════════════════════════
 
-// pullAttendance.js 와 같은 값이어야 한다.
+// dbPull.js 와 같은 값이어야 한다.
 // 두 파일이 한 프로젝트에 있으면 var 가 겹치는데, 값이 같으면 어느 쪽이 이기든 같다.
 var PLC_SUPABASE_URL = "https://wvpqdicsqjozhxtxsnin.supabase.co";
 var PLC_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind2cHFkaWNzcWpvemh4dHhzbmluIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ2OTA3OTMsImV4cCI6MjEwMDI2Njc5M30.-_vV9lQYoWMZMqEahveSz4fT5psTbF3feKfBZ28qG0w";

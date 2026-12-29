@@ -138,7 +138,7 @@
 | 보충 인정 기준이 시트와 DB 에서 달랐음 | 시트는 '과제+소감문' 만 라벨을 붙이는데 DB 는 유형을 안 봐서 아무 제출이나 인정했다. 화면에는 '과제+소감문 대체' 로 뜨는데 실제로는 과제만 낸 사람이 있었다 |
 | `pushAttendanceToDb` 가 아이디를 공백만 지우고 맞춤 | v30 이 `plcNormalizeId_` 로 통일했는데 이 파일만 빠져 있었다. DB 아이디는 name+phone 이라 기호가 없으므로, 시트에 `김도현-5326` 처럼 적히면 짝이 안 맞아 **그 사람 출결이 통째로 안 올라간다.** 오류도 로그도 없었다 |
 | 편집기에서 GAS 미리보기가 멈춰 있던 것 | `getUi().alert()` 이 띄울 자리를 기다린다. 무한 루프처럼 보인다 — 로그를 먼저 남기게 고쳤다 |
-| **GAS 프로젝트가 둘이라는 것을 몰랐음** | 웹앱(`doGet`/`doPost`)은 독립 프로젝트, `pullAttendance.js`·`homeworkToAttendance.js` 는 시트에 붙은 프로젝트다. **전역을 공유하지 않는다.** ⟳ 가 `pushAttendanceToDb` 를 부르게 만든 v32 가 그래서 안 돌았다 (v33 에서 물림). 출석은 10분 트리거가 계속 가져온다 |
+| **GAS 프로젝트가 둘이라는 것을 몰랐음** | 웹앱(`doGet`/`doPost`)은 독립 프로젝트, `dbPull.js`·`homeworkToAttendance.js` 는 시트에 붙은 프로젝트다. **전역을 공유하지 않는다.** ⟳ 가 `pushAttendanceToDb` 를 부르게 만든 v32 가 그래서 안 돌았다 (v33 에서 물림). 출석은 10분 트리거가 계속 가져온다 |
 
 ## 2026-09 에 잡은 것들
 
@@ -199,7 +199,7 @@
      - [x] **원본에서 기수 바꾸기** (2026-12-29, v51) — 사용자가 1 → 2 → 3번을 눌렀다. 99명 · 1,584칸을 DB 와 맞대어 2칸만 달랐고, 그 둘은 도중에 이름을 고친
            두 분의 과제가 옛 아이디에 남아 있던 것 → `과제` 탭 17줄의 아이디를 새 이름으로 바꿨다. 보관 66명 · 새 `하차` · `수료자(4기)` 도 맞음.
            휴강이 2/21 에 남아 있어 네 탭에서 2/7 로 옮겼다(강의명 · 기록). **남은 것: Actions (기수 ID `4기` · 활성 ☑)**
-     - [ ] **`switchCohort` v52 · `dbPull` v48 붙여넣기** — 두 파일. 재배포 없음. 붙인 뒤 **PLC → 일정 맞추기** 를 한 번 눌러 `이미 모두 맞습니다` 확인 (4행에 메모가 생긴다)
+     - [ ] **`switchCohort` v52 · `dbPull` v49 붙여넣기** — 두 파일. 재배포 없음. 붙인 뒤 **PLC → 일정 맞추기** 를 한 번 눌러 `이미 모두 맞습니다` 확인 (4행에 메모가 생긴다)
      - [x] **v52: 일정 맞추기** (2026-12-29, 사용자: '출석부(DB)에서 3~4행의 강의명 및 일정을 바꾼 후 하위탭들에서 맞추게 하는 기능') — `plcScheduleAlign`.
            3행 이름을 고치거나 열을 끼워 넣고 누르면 기록이 강의를 따라가고 김밥 · 하차 · 수료자 탭이 맞는다. 가짜 시트 · 임시 DB 로 35가지
            (3주 수업한 뒤 휴강을 하나 더 넣고 동기화까지, 쓰기 자리마다 끊은 뒤 다시 누르기), 원본의 지금 내용으로도 확인. 진짜 Apps Script 에서는 아직 안 돌려 봤다
@@ -261,7 +261,7 @@
   - 사용자: 매주 출석부(DB) 의 사본 '출석부(12강)' 을 만들고, 메모줄을 비우고, 종이 출석부의 결석 사유 · 특이사항을 적어
     보기용으로 내보낸다. v41 은 출석부(DB) 를 내보내 그 메모가 빠졌고, 보기용의 같은 이름 탭을 메모 없는 것으로 바꿀 수 있었다
   1. 시트에 붙은 프로젝트에서 `archiveAttendance` 와 **`dbPull`** 두 파일 교체 → 저장 → 시트 새로고침
-     (저장소의 `pullAttendance.js` 는 그 프로젝트에서 파일 이름이 `dbPull` 이다. `pullAttendance` 를 새로 만들지 않는다)
+     (`dbPull` 은 2026-12-29 까지 `pullAttendance` 라고 불렀다. 아래 기록의 `pullAttendance vNN` 이 그것이다)
      — ✅ 2026-12-27 사용자가 붙여넣음
   2. PLC → 연결 점검 첫 줄 `pullAttendance v45 · … · archiveAttendance v42 ✅` — ✅ 2026-12-27 확인
   3. PLC → **이번 주 출석부 만들기** → '출석부(강의명)' 탭의 A열이 비었고 출결 · 이름은 그대로인지
@@ -275,7 +275,7 @@
     보기용 시트에 '출석부(강의명)' 탭이 생겼는지 · Apps Script '실행' 에 plcArchiveWeekly 가 '완료됨' 인지
   1. 출석부 스프레드시트 → 확장 프로그램 → Apps Script (시트에 붙은 프로젝트) →
      새 파일 `archiveAttendance` 에 `scripts/gas/archiveAttendance.js` 붙여넣기 +
-     `pullAttendance` 를 새 `scripts/gas/pullAttendance.js` 로 교체 → 저장
+     `pullAttendance` 를 새 `scripts/gas/dbPull.js` 로 교체 → 저장
   2. 시트 새로고침 → **PLC → 보기용 시트 지정** → 3기 보기용 스프레드시트 주소 붙여넣기
      (처음 한 번 권한 승인 창 — 다른 스프레드시트를 여는 권한) → '지금 한 번 복사' 예
   3. 보기용 시트에 '출석부(강의명)' 탭이 값만 · 서식 그대로 생겼는지
@@ -393,7 +393,7 @@
   웹앱 배포 버전 39 = GAS v38 · 연결 점검 v38 ✅ · 정오 트리거 있음 · 동기화 #249 '기수 검사 통과'.
   12/07 12~13시에 Actions 에 `workflow_dispatch` 실행이 생겼는지만 남았다
   1. 웹앱 프로젝트에 새 `doGet.js` → 기존 배포 새 버전 (응답 version 38)
-  2. 시트 프로젝트에 새 `pullAttendance.js` → PLC → 연결 점검 `pullAttendance v38 · … v36 · … v36 ✅`
+  2. 시트 프로젝트에 새 `dbPull.js` → PLC → 연결 점검 `pullAttendance v38 · … v36 · … v36 ✅`
   3. 관리자 화면 ⟳ 한 번 → 동기화 로그에 '정오 동기화 트리거를 만들었습니다' · '기수 검사 통과'
      (트리거는 Apps Script 웹앱 프로젝트 왼쪽 '트리거' 에서도 보인다)
   - 출석부 위쪽의 '3기' 칸은 이제 필요 없다. 기수를 바꿀 때는 Actions 의 기수 ID 를 꼭 적는다
@@ -403,7 +403,7 @@
   1. Supabase 에서 `supabase/add_sync_warnings.sql`
   2. 웹앱 프로젝트에 새 `doGet.js` → 편집기에서 **`plcInstallNoonSync` ▶** (승인 창이 뜨면 허용)
      → 배포 관리 → 기존 배포 새 버전 (응답 `version` 36). `plcAuthorize` ▶ 로 '정오 동기화: ✅' 확인
-  3. 시트 프로젝트에 `pullAttendance.js` · `homeworkToAttendance.js` · `checkHomeworkIds.js` 교체
+  3. 시트 프로젝트에 `dbPull.js` · `homeworkToAttendance.js` · `checkHomeworkIds.js` 교체
      → 시트 메뉴 PLC → 연결 점검 첫 줄 '코드 버전' 이 세 파일 모두 `v36` ✅ 면 최신
   4. 다음 날 12~13시 사이 Actions 에 `workflow_dispatch` 실행이 생겼는지
   - 2026-12-01: `add_sync_warnings.sql` 실행 확인 (3기 경고 없음). 웹앱에 새 doGet.js 저장까지 됨 —
@@ -431,7 +431,7 @@
 - [ ] **GAS v35 · DGfinder 에서 가져온 것 (v128, 2026-11-09)** — 1 · 2번은 끝 (지금 v45). **3 · 4 · 5번이 남았다**
   1. 웹앱 프로젝트에 새 `doGet.js` → 배포 관리 → 기존 배포 **버전만** 올리기.
      응답 `version` 이 **35** 면 최신
-  2. 시트 프로젝트에 `pullAttendance.js` · `homeworkToAttendance.js` 교체 +
+  2. 시트 프로젝트에 `dbPull.js` · `homeworkToAttendance.js` 교체 +
      `checkHomeworkIds.js` 새 파일 → 시트 새로고침 → **PLC → 과제 아이디 점검**
   3. 긴 임의 문자열을 웹앱 프로젝트 **스크립트 속성 `API_TOKEN`** 과
      **GitHub Secrets `GAS_API_TOKEN`** 에 똑같이 → ⟳ 로 동기화가 되는지
@@ -445,7 +445,7 @@
       `views.sql` · `rpc_attendance.sql` 재실행 + GAS 두 파일(`PLC_ALLOWED_STATUS` ·
       `PLC_PUSH_ALLOWED`) + 웹앱 재배포까지 끝났다. 시트의 `과제` 가 앱에 노란
       `과제` 로 뜨는 것을 확인했다.
-      배운 것: 실제로 화면을 바꾸는 것은 `pullAttendance.js` 의 `PLC_PUSH_ALLOWED`
+      배운 것: 실제로 화면을 바꾸는 것은 `dbPull.js` 의 `PLC_PUSH_ALLOWED`
       다 — `doGet.js` 쪽은 앱이 쓸 때만 쓰이는데 앱은 `과제` 를 안 보낸다.
 - [x] **GAS v33** — **2026-09-03.** v32 에서 ⟳ 가 `pushAttendanceToDb` 를 먼저
       돌게 만들었으나 **GAS 프로젝트가 둘이라 부를 수 없었다** (위 표 참고).

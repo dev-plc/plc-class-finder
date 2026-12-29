@@ -9,6 +9,10 @@
 // 이 파일은 배포가 필요 없다. 메뉴·편집기·트리거 실행은 늘 저장된 최신 코드가 돈다.
 // (배포는 URL 로 부르는 웹 앱에만 필요하다 — 그건 doGet.js 쪽 이야기다)
 //
+// 핵심 변경 (v49):
+//   - 이름을 시트 프로젝트의 파일 이름에 맞췄다: 저장소 파일 pullAttendance.js → dbPull.js, 연결 점검 첫 줄도 'dbPull v49'.
+//     이름이 둘이라 switchCohort 만 붙이고 이 파일을 빠뜨린 일이 있었다. 함수 이름(pullAttendanceFromDb 등)은 그대로다.
+//
 // 핵심 변경 (v48):
 //   - 메뉴에 '일정 맞추기' (switchCohort.js v52 의 plcScheduleAlign). 연결 점검이 switchCohort v52 를 기대한다.
 //
@@ -60,7 +64,7 @@
 //
 // 핵심 변경 (v36):
 //   - 기수 표식('3기')을 위 10줄까지 찾는다 (예전 6줄).
-//   - 연결 점검 첫 줄에 시트 프로젝트 세 파일(pullAttendance · homeworkToAttendance ·
+//   - 연결 점검 첫 줄에 시트 프로젝트 세 파일(dbPull · homeworkToAttendance ·
 //     checkHomeworkIds)의 버전이 나온다. 다르거나 빠진 파일을 알린다.
 //     한때 이 기록이 v27 에서 멈춰, 새 코드와 옛 코드의 머리말이 똑같아 보였다.
 //     고칠 때마다 아래 PLC_PULL_VERSION 과 이 기록을 같이 올린다.
@@ -172,7 +176,7 @@ function pullNormalizeId_(v) {
     .replace(/[^0-9A-Za-z\uAC00-\uD7A3]/g, "");
 }
 
-var PLC_PULL_VERSION = 48;   // 머리말의 '핵심 변경' 과 같이 올린다
+var PLC_PULL_VERSION = 49;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 // 같은 프로젝트의 다른 파일들이 지금 몇 번이어야 하는가.
 // ⚠️ homeworkToAttendance.js 의 HTA_VERSION · checkHomeworkIds.js 의 CHK_VERSION ·
@@ -193,7 +197,7 @@ function plcSheetVersions_() {
   if (chk === null || chk < PLC_SHEET_EXPECTED.checkHomeworkIds) stale.push("checkHomeworkIds");
   if (arc === null || arc < PLC_SHEET_EXPECTED.archiveAttendance) stale.push("archiveAttendance");
   if (swc === null || swc < PLC_SHEET_EXPECTED.switchCohort) stale.push("switchCohort");
-  return "코드 버전  : pullAttendance " + v(PLC_PULL_VERSION) + " · homeworkToAttendance " + v(hta) +
+  return "코드 버전  : dbPull " + v(PLC_PULL_VERSION) + " · homeworkToAttendance " + v(hta) +
          " · checkHomeworkIds " + v(chk) + " · archiveAttendance " + v(arc) + " · switchCohort " + v(swc) +
          (stale.length ? "  ⚠️ 다시 붙여넣을 파일: " + stale.join(", ") : "  ✅");
 }
@@ -246,7 +250,7 @@ function plcCheckKey() {
   } catch (e) {
     msg += "\n연결 확인 : ❌ " + e.message +
            "\n\n길이가 208 이 아니면 키가 잘린 것입니다." +
-           "\n저장소의 scripts/gas/pullAttendance.js 에서 PLC_SUPABASE_ANON_KEY 줄을 다시 복사하세요." +
+           "\n저장소의 scripts/gas/dbPull.js 에서 PLC_SUPABASE_ANON_KEY 줄을 다시 복사하세요." +
            "\n길이가 208 인데도 실패하면 Supabase 에서 키가 교체된 것입니다.";
   }
 
