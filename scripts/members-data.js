@@ -11,7 +11,7 @@
 // 읽기만 Supabase 에서 바로 한다 (빠르다). 쓰기는 반드시 GAS 를 거친다 —
 // 앱이 DB 를 직접 쓰면 시트와 두 곳에서 쓰는 꼴이 되어 반드시 어긋난다.
 
-import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=152';
+import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=153';
 
 export const MODULE_VERSION = 'members-data v65';
 
@@ -1027,7 +1027,7 @@ const lastDay = (key) => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7
  * @param {Array<{memberUuid, weeks?}>} o.people weeks = { 'YYYY-MM-DD': true|false } 바꾼 주만. 없으면 시트 값을 받아 오기만 한다
  * @param {string} [o.team] 있으면 '이 조가 냈다' 고 적는다
  * @param {string} [o.token] 관리자 토큰. 없으면 튜터 — 받는 동안 · 받는 주만 된다
- * @param {string} [o.reason] 관리자가 고칠 때 시트 특이사항에 적을 말
+ * @param {string} [o.reason] 관리자가 고칠 때 시작주차 칸 메모에 적을 말
  */
 export async function saveKimbap({ month, people, team, token, reason }) {
   const rows = people.map(p => ({ p, row: state.members.find(m => m._uuid === p.memberUuid) })).filter(x => x.row);

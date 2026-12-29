@@ -1,4 +1,6 @@
 name: 시트 → DB 동기화
+# 시트 메뉴가 부른 실행은 이름 끝에 번호가 붙는다. 웹앱(plcSyncStatus_)이 그 번호로 자기 실행을 찾아 결과를 돌려준다.
+run-name: "시트 → DB 동기화${{ inputs.ticket && format(' · {0}', inputs.ticket) || '' }}"
 
 on:
   workflow_dispatch:
@@ -31,6 +33,10 @@ on:
         type: boolean
         required: false
         default: false
+      ticket:
+        description: '시트 메뉴가 붙이는 번호 — 직접 실행할 때는 비워 둡니다'
+        required: false
+        default: ''
   schedule:
     # 백업이다. 정오 동기화는 GAS 웹앱 프로젝트의 시간 트리거(plcNoonSync)가 맡는다.
     # GitHub 예약은 붐비면 밀린다 — 03:00 UTC(정오)로 두었더니 2026-11 에 매일

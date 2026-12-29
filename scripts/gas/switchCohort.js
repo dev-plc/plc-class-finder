@@ -8,8 +8,17 @@
 //   1. 다음 기수 준비 탭     '4기 준비' 탭을 만들고 출석부(DB) 에 남아 있는 분들을 옮겨 적는다. 거기서 명단 · 일정을 짠다
 //   2. 지난 기록 넣기        지난 기수들의 기록을 강의 이름에 맞춰 준비 탭에 채운다 (◎ · X · 과제)
 //   3. 기수 바꾸기           3기를 '미수료자(3기)' 로 보관하고 출석부(DB) 를 준비 탭의 내용으로 바꾼다. '수료자(4기)' · '하차' 탭도 만든다
+//   4. 앱을 새 기수로 바꾸기  시트 → DB 동기화를 '활성 기수로 지정' 을 켜고 돌린다. 끝날 때까지 보고 결과를 알려 준다 (GitHub 을 열지 않는다)
 // PLC → 일정 맞추기 (기수 중에 휴강이 생기거나 옮겨질 때):
 //   출석부(DB) 3행 강의명 · 4행 날짜를 고친 뒤 누르면, 적힌 기록을 그 강의의 새 자리로 옮기고 김밥 · 하차 · 수료자 탭을 맞춘다
+//
+// 핵심 변경 (v53):
+//   - '4. 앱을 새 기수로 바꾸기' (plcNextApp). 전에는 GitHub → Actions 화면에서 기수 ID 를 적고 켤 것을 골라 돌려야 했다.
+//     앱을 맡는 분이 모두 GitHub 을 다룰 줄 아는 것은 아니다. 3번과 '일정 맞추기' 도 끝에서 바로 이어서 할지 묻는다.
+//     실행은 웹앱(doGet.js v46)에 부탁한다 — GitHub 토큰은 그쪽에만 있다. 웹앱 주소는 공개라, 무엇을 할지는
+//     시트 파일의 숨은 메타데이터에 적고 번호만 보낸다 (시트를 고칠 수 있는 사람만 적을 수 있다).
+//   - 안전 검사에 걸려 멈추면 까닭을 보여 주고, 모두 맞으면 건너뛰고 넣을지 묻는다.
+//   - 휴강 주에 ◎ · X 가 적힌 줄을 알려 준다. 지난 기수 탭의 줄을 그대로 붙이면 휴강 주가 달라 기록이 한 칸씩 밀린다.
 //
 // 핵심 변경 (v52):
 //   - '일정 맞추기' (plcScheduleAlign). 전에는 일정을 여러 탭에 맞추는 일을 기수를 바꿀 때 한 번만 했다. 그 뒤에 3행 이름만 고치면
@@ -57,7 +66,7 @@
 //   보관 탭이 다 되어 이름까지 붙은 뒤에만 출석부(DB) 를 건드린다. 중간에 끊기면(실행 6분 한도 등) 준비 탭이
 //   남아 있으므로 같은 메뉴를 다시 누르면 이어서 한다 (스크립트 속성 PLC_SWITCHING).
 
-var SWC_VERSION = 52;   // 머리말의 '핵심 변경' 과 같이 올린다
+var SWC_VERSION = 53;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 var SWC_PROP      = 'PLC_SWITCHING';   // 보관을 마치고 채우는 중인 새 기수 ('4기')
 var SWC_WAIT_TEAM = '미배정';
@@ -71,6 +80,15 @@ var SWC_MAX_ROWS  = 245;               // '김밥' 탭이 받는 줄 수 (250행
 var SWC_LECTURES  = ['교리1', '교리2', '교리3', '교리4', '교리5', '교리6', '교리7', '교리8', '교리9', '교리10', '교리11', '교리12',
                      '성경적대화1', '성경적대화2', '성경적대화3', '성경적대화4'];   // sync-sheet-to-db.mjs 의 CURRICULUM 과 같다
 
+
+// 앱(DB)에 넣는 일은 웹앱이 GitHub Actions 를 돌려서 한다. 주소는 scripts/supabase-config.js 의 GAS_API_URL 과 같다
+var SWC_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbyTTxRbd9dqwxQvSplUwwrheWoQGt3CbYm7JYHNFsqT45B7JjBjaE-563IOqqkOcgVT/exec';
+var SWC_WEBAPP_MIN = 46;                   // 이 번호부터 시트 메뉴의 부탁을 받는다 (PLC_GAS_VERSION)
+var SWC_TICKET     = 'PLC_SYNC_REQUEST';   // 시트 파일의 숨은 메타데이터 이름 — doGet.js 의 PLC_TICKET_KEY 와 같다
+var SWC_ASKED      = 'PLC_SYNC_ASKED';     // 스크립트 속성: 보낸 요청. 다 보기 전에 끊기면 4번을 다시 눌러 이어서 본다
+var SWC_ASKED_MS   = 20 * 60 * 1000;
+var SWC_WAIT_MS    = 5 * 60 * 1000;        // 메뉴 한 번은 6분까지 돈다
+
 // ============================================================================
 // 메뉴
 // ============================================================================
@@ -83,7 +101,7 @@ function plcNextPrepare() {
   var title = ctx.nextId + ' 준비 탭';
   var added = have && swcOfferMissing_(ui, title, ctx, have);
   if (added) { ctx.ss.setActiveSheet(have); return swcSay_(ui, title, added); }
-  if (!have && ctx.ss.getSheetByName(ctx.archiveName)) return swcSay_(ui, title, '시트는 이미 ' + ctx.nextId + '로 바꿨습니다.\n\n' + swcNextSteps_(ctx, []));
+  if (!have && ctx.ss.getSheetByName(ctx.archiveName)) return swcSay_(ui, title, '시트는 이미 ' + ctx.nextId + '로 바꿨습니다. 앱은 아직 ' + ctx.nowId + '입니다 — PLC → 기수 전환 → 4. 앱을 새 기수로 바꾸기 를 누르세요.');
 
   var r = ui.prompt(title,
     (have ? "'" + ctx.prepName + "' 탭이 이미 있습니다. 적어 둔 명단은 그대로 둡니다.\n\n날짜를 다시 놓으려면 첫 수업 날짜를 적으세요 (예: 2027-03-07).\n그냥 열려면 비워 두고 확인을 누르세요."
@@ -130,7 +148,7 @@ function plcNextFill() {
 
 // 3. 기수 바꾸기
 function plcNextSwitch() {
-  var ui = SpreadsheetApp.getUi();
+  var ui = SpreadsheetApp.getUi(), started = Date.now();
   var title = '기수 바꾸기';
   var ctx = swcContext_();
   var props = PropertiesService.getScriptProperties();
@@ -140,7 +158,7 @@ function plcNextSwitch() {
   if (!prep) {
     if (ctx.ss.getSheetByName(ctx.archiveName)) {
       props.deleteProperty(SWC_PROP);
-      return swcSay_(ui, title, '시트는 이미 ' + ctx.nextId + '로 바꿨습니다.\n\n' + swcTabsText_(ctx) + swcNextSteps_(ctx, []));
+      return swcSwitched_(ui, title, ctx, '시트는 이미 ' + ctx.nextId + '로 바꿨습니다.', [], started);
     }
     return swcSay_(ui, title, "'" + ctx.prepName + "' 탭이 없습니다. PLC → 기수 전환 → 다음 기수 준비 탭 을 먼저 누르세요.");
   }
@@ -196,21 +214,166 @@ function plcNextSwitch() {
   } finally {
     lock.releaseLock();
   }
-  var tabs = swcTabsText_(ctx);
-  ctx.ss.setActiveSheet(ctx.roster);
-  return swcSay_(ui, title, ctx.nextId + '로 바꿨습니다. ' + ctx.nowId + "는 '" + ctx.archiveName + "' 탭에 있습니다.\n\n" +
-                 tabs + swcNextSteps_(ctx, check.teams));
+  return swcSwitched_(ui, title, ctx, ctx.nextId + '로 바꿨습니다. ' + ctx.nowId + "는 '" + ctx.archiveName + "' 탭에 있습니다.", check.teams, started);
 }
 
-function swcNextSteps_(ctx, teams) {
-  if (ctx.isCopy) return '이 파일은 사본입니다. 연습은 여기까지입니다 — GitHub Actions 는 돌리지 않습니다 (원본 시트를 읽습니다). 다 보셨으면 이 파일을 지우세요.';
+// 4. 앱을 새 기수로 바꾸기. 이미 바꾼 뒤에 누르면 시트의 지금 내용을 다시 넣는다 (관리자 화면의 ⟳ 와 같다)
+function plcNextApp() {
+  var ui = SpreadsheetApp.getUi(), title = '앱을 새 기수로 바꾸기', started = Date.now(), ctx = swcAlignContext_();
+  if (ctx.isCopy) return swcSay_(ui, title, '이 파일은 사본입니다. 앱은 원본 시트를 읽으므로 원본에서 누르세요. 아무것도 하지 않았습니다.');
+  return swcAppStart_(ui, title, ctx, started);
+}
+
+// 시트를 바꾼 뒤. 하차 · 수료자 탭을 만들고, 앱도 이어서 바꿀지 묻는다
+function swcSwitched_(ui, title, ctx, head, teams, started) {
+  var tabs = swcTabsText_(ctx), msg = head + '\n\n' + tabs;
+  ctx.ss.setActiveSheet(ctx.roster);
+  if (ctx.isCopy) return swcSay_(ui, title, msg + '이 파일은 사본입니다. 연습은 여기까지입니다 — 앱은 원본 시트를 읽으므로 4번은 원본에서만 됩니다. 다 보셨으면 이 파일을 지우세요.');
+
   var link = ctx.ss.getSheetByName('새가족링크'), known = {};
   if (link) link.getRange(1, 1, link.getMaxRows(), 1).getValues().forEach(function (r) { known[String(r[0]).trim()] = 1; });
   var missing = teams.map(function (t) { return t.name; }).filter(function (n) { return n !== SWC_WAIT_TEAM && !known[n]; });
-  return '이제 할 일\n' +
-    "1. '새가족링크' 탭을 " + ctx.nextId + '의 조 · 링크 · 장소로 고칩니다.' + (missing.length ? ' 아직 없는 조: ' + missing.join(' · ') : '') + '\n' +
-    '2. GitHub → Actions → 시트 → DB 동기화 → 기수 ID 에 ' + ctx.nextId + ", '활성 기수로 지정' 을 켜고 실행합니다.\n\n" +
-    '2번을 하기 전까지 앱은 ' + ctx.nowId + '를 보여 줍니다. 그동안 10분 자동 올리기와 ⟳ 는 스스로 멈춰 있습니다 (실패 메일이 와도 정상입니다).';
+  msg += "'새가족링크' 탭을 " + ctx.nextId + '의 조 · 링크 · 장소로 고치세요.' + (missing.length ? ' 아직 없는 조: ' + missing.join(' · ') : '') + '\n\n';
+  var later = 'PLC → 기수 전환 → 4. 앱을 새 기수로 바꾸기';
+  if (tabs.indexOf('⚠️') === 0) return swcSay_(ui, title, msg + '앱은 아직 ' + ctx.nowId + '를 보여 줍니다. 위의 것을 고친 뒤 ' + later + ' 를 누르세요.');
+
+  msg += '이제 앱도 ' + ctx.nextId + '로 바꿀까요?\n\n· 예 — 지금 바꿉니다. 링크 · 장소는 나중에 고쳐도 됩니다.\n· 아니요 — 시트를 더 보고 나서 ' + later + " 를 누르세요. 그때까지 앱은 " + ctx.nowId +
+         '를 보여 주고, 10분 자동 올리기와 ⟳ 는 스스로 멈춰 있습니다 (실패 메일이 와도 정상입니다).';
+  plcLog_(title + ' — ' + msg);
+  if (ui.alert(title, msg, ui.ButtonSet.YES_NO) !== ui.Button.YES) return msg;
+  return msg + '\n' + swcAppStart_(ui, '앱을 새 기수로 바꾸기', swcAlignContext_(), started, true);
+}
+
+// ============================================================================
+// 4. 앱(DB)에 넣기 — 웹앱을 거쳐 GitHub Actions 의 '시트 → DB 동기화' 를 돌린다
+// ============================================================================
+
+// 시트를 살펴보고 물은 뒤 돌린다. yes 면 방금 '예' 라고 한 것이라, 알릴 것이 있을 때만 다시 묻는다.
+function swcAppStart_(ui, title, ctx, started, yes) {
+  var asked = swcAsked_(ctx.id);
+  if (asked) return swcAppWatch_(ui, title, ctx, asked, started);           // 보내 놓고 끝을 못 본 것이 있다
+
+  var no = function (id) { return parseInt(id, 10); }, same = ctx.activeId === ctx.id;
+  if (!same && no(ctx.id) !== no(ctx.activeId) + 1) {
+    return swcSay_(ui, title, '출석부(DB) 왼쪽 위 A1 칸은 ' + ctx.id + '인데 앱은 ' + ctx.activeId + '입니다. 한 기수씩만 넘어갈 수 있습니다. 아무것도 하지 않았습니다.');
+  }
+  var book = swcRead_(ctx.roster, ctx.fixed), plan = swcAlignPlan_(ctx, book), check = swcAppCheck_(ctx, book);
+  var errors = plan.errors.concat(check.errors);
+  if (plan.laid) errors.push('4행 날짜가 맞지 않습니다. PLC → 일정 맞추기 를 먼저 누르세요.');
+  if (errors.length) return swcSay_(ui, title, '아무것도 바꾸지 않았습니다.' + swcCheckText_({ errors: errors, warns: [] }));
+  if (plan.tabs.length || plan.moved.length) check.warns.push('강의명 · 날짜가 다른 탭과 다릅니다' + (plan.tabs.length ? " ('" + plan.tabs.join("' · '") + "')" : '') + '. 아니요 를 누르고 PLC → 일정 맞추기 를 먼저 누르세요.');
+
+  var iso = swcPlace_(book.weeks, ctx.lastIso).map(swcIso_);
+  var ask = (same
+    ? '앱은 이미 ' + ctx.id + '입니다. 시트의 지금 내용(명단 · 조 · 장소 · 일정 · 과제 · 김밥)을 앱에 다시 넣을까요? 관리자 화면의 ⟳ 와 같습니다.\n\n'
+    : '앱을 ' + ctx.activeId + ' → ' + ctx.id + '로 바꿉니다. ' + ctx.activeId + ' 기록은 그대로 남습니다.\n\n') +
+    ctx.id + ' ' + check.people + '명 · ' + iso[0] + ' ~ ' + iso[iso.length - 1] + ' · ' + iso.length + '주' +
+    swcCheckText_({ errors: [], warns: check.warns }) + '\n\n보통 1~2분 걸립니다. 결과가 나올 때까지 시트를 닫지 마세요. 진행할까요?';
+  if ((!yes || check.warns.length) && ui.alert(title, ask, ui.ButtonSet.YES_NO) !== ui.Button.YES) return '취소';
+  return swcAppSync_(ui, title, ctx, { activate: !same }, started);
+}
+
+function swcAppCheck_(ctx, book) {
+  var out = { errors: [], warns: [], people: 0 }, seen = {}, dup = [], stray = [];
+  for (var r = book.headerRowIdx + 1; r < book.values.length; r++) {
+    var row = book.values[r], id = pullNormalizeId_(row[book.idCol]);
+    if (!id) continue;
+    out.people++;
+    if (seen[id]) dup.push(id);
+    seen[id] = 1;
+    if (book.weeks.some(function (w) { return w.label === '휴강' && ['', '-', '−'].indexOf(String(row[w.col] == null ? '' : row[w.col]).trim()) === -1; })) stray.push((r + 1) + '행 ' + id);
+  }
+  if (!out.people) out.errors.push('명단이 비었습니다.');
+  if (dup.length) out.errors.push('같은 아이디가 두 줄입니다: ' + dup.join(', '));
+  if (stray.length) out.warns.push('휴강 주에 기록이 적힌 분 ' + stray.length + '명: ' + swcList_(stray) + " — 지난 기수 탭의 줄을 그대로 붙이면 휴강 주가 달라 기록이 한 칸씩 밀립니다. 아니요 를 누르고 그 줄을 강의명에 맞춰 고치세요.");
+  return out;
+}
+
+// opts: activate 활성 기수로 지정 · skip 기수 검사 건너뛰기
+function swcAppSync_(ui, title, ctx, opts, started) {
+  var id = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+  var nothing = '\n\n앱에는 아무것도 넣지 않았습니다.';
+  try {
+    var web = swcWebapp_({ action: 'syncStatus', ticket: id });
+    if (!(web.version >= SWC_WEBAPP_MIN)) return swcSay_(ui, title, swcOldWebapp_(web.version) + nothing);
+    if (!web.success) return swcSay_(ui, title, web.message + nothing);
+
+    // 요청서. 웹앱이 같은 시트에서 이것을 찾아 읽고 지운다 (doGet.js plcTakeTicket_)
+    ctx.ss.addDeveloperMetadata(SWC_TICKET, JSON.stringify({ id: id, cohort: ctx.id, activate: !!opts.activate, skip: !!opts.skip, at: Date.now() }),
+                                SpreadsheetApp.DeveloperMetadataVisibility.DOCUMENT);
+    SpreadsheetApp.flush();
+    var sent = swcWebapp_({ action: 'sync', ticket: id });
+    if (!sent.success) return swcSay_(ui, title, sent.message + nothing);
+  } catch (e) {
+    return swcSay_(ui, title, '웹앱에 연결하지 못했습니다: ' + e.message + '\n\n1~2분 뒤 다시 누르세요.');
+  }
+  var asked = { id: id, cohort: ctx.id, activate: !!opts.activate, skip: !!opts.skip, at: Date.now() };
+  PropertiesService.getScriptProperties().setProperty(SWC_ASKED, JSON.stringify(asked));
+  return swcAppWatch_(ui, title, ctx, asked, started);
+}
+
+// 끝날 때까지 본다
+function swcAppWatch_(ui, title, ctx, asked, started) {
+  var again = 'PLC → 기수 전환 → 4. 앱을 새 기수로 바꾸기 를 다시 누르면 결과를 보여 줍니다.', bad = 0, now;
+  for (;;) {
+    try { now = swcWebapp_({ action: 'syncStatus', ticket: asked.id }); } catch (e) { now = { success: false, message: e.message }; }
+    if (now.success && ['ok', 'failed', 'cancelled'].indexOf(now.state) !== -1) break;
+    bad = now.success ? 0 : bad + 1;
+    if (bad >= 4) return swcSay_(ui, title, '요청은 보냈는데 결과를 확인하지 못했습니다: ' + now.message + '\n\n1~2분 뒤 ' + again);
+    if (Date.now() - started > SWC_WAIT_MS) return swcSay_(ui, title, '아직 도는 중입니다. 시트가 느린 날은 오래 걸립니다.\n\n1~2분 뒤 ' + again);
+    ctx.ss.toast((now.state === 'running' ? '넣는 중입니다' : '시작을 기다리는 중입니다') + ' — ' + Math.round((Date.now() - asked.at) / 1000) + '초', '앱에 넣기', 12);
+    Utilities.sleep(8000);
+  }
+  PropertiesService.getScriptProperties().deleteProperty(SWC_ASKED);
+  if (now.state === 'ok') return swcSay_(ui, title, swcAppDone_(ctx, asked));
+  if (now.state === 'cancelled') return swcSay_(ui, title, '다른 동기화에 밀려 취소됐습니다. 앱은 그대로입니다. 1분 뒤 다시 누르세요.');
+
+  // 멈췄다. 안전 검사에 걸린 것이면 사람이 보고 정한다 (sync-sheet-to-db.mjs 의 runCohortCheck 가 이 말을 찍는다)
+  var lines = now.lines || [], guarded = lines.join('\n').indexOf('기수 검사 건너뛰기') !== -1;
+  var why = lines.filter(function (l) { return !/기수 검사 건너뛰기|아무것도 쓰지 않고 멈춥니다/.test(l); }).join('\n');
+  if (!guarded || asked.skip) return swcSay_(ui, title, '앱에 넣지 못하고 멈췄습니다.\n\n' + why + '\n\n고칠 수 있는 것이면 고치고 다시 누르세요. 모르겠으면 이 창을 그대로 Claude 에게 보여 주세요.');
+  var ask = '안전 검사에 걸려 앱에는 아무것도 넣지 않았습니다.\n\n' + why +
+    "\n\n시트가 맞고 위에 적힌 것이 모두 일부러 바꾼 것이면 '예' — 검사를 건너뛰고 넣습니다.\n하나라도 이상하면 '아니요' 를 누르고 시트를 먼저 고치세요.";
+  plcLog_(title + ' — ' + ask);
+  if (ui.alert(title, ask, ui.ButtonSet.YES_NO) !== ui.Button.YES) return ask;
+  return swcAppSync_(ui, title, ctx, { activate: asked.activate, skip: true }, started);
+}
+
+function swcAppDone_(ctx, asked) {
+  var enc = encodeURIComponent(ctx.id), row = sbGet_('cohorts?select=id,is_active,sync_warnings&id=eq.' + enc)[0] || {};
+  var n = sbGetAll_('members?select=id&cohort_id=eq.' + enc + '&status=eq.active&order=id').length;
+  var weeks = sbGetAll_('sessions?select=session_date&cohort_id=eq.' + enc + '&order=session_date').length;
+  var people = swcAppCheck_(ctx, swcRead_(ctx.roster, ctx.fixed)).people;
+  if (!row.is_active) return '넣기는 끝났는데 앱의 기수가 ' + ctx.id + '가 아닙니다. 이 창을 Claude 에게 보여 주세요.';
+  return (asked.activate ? '앱이 ' + ctx.id + '로 바뀌었습니다.' : '시트의 내용을 앱에 넣었습니다.') + ' 명단 ' + n + '명 · 일정 ' + weeks + '주.' +
+    (n !== people ? '\n\n⚠️ 시트의 명단은 ' + people + '명입니다. 넣는 동안 시트를 고쳤으면 관리자 화면에서 ⟳ 를 누르세요.' : '') +
+    ((row.sync_warnings || []).length ? "\n\n⚠️ 관리자 화면의 '마지막 동기화' 줄에 확인할 것이 있습니다." : '') +
+    (asked.activate ? '\n\n이제 할 일\n' +
+      '1. 앱에서 ' + ctx.id + ' 한 분을 조회해 조 · 장소 · 링크를 봅니다. 열려 있던 앱은 새로 고칩니다.\n' +
+      "2. 관리자 화면 '김밥' 탭에서 첫 달을 '지금 열기' 합니다 (첫 달은 저절로 열리지 않습니다).\n" +
+      '3. ' + ctx.id + ' 보기용 시트를 만들고 PLC → 보기용 시트 지정 을 누릅니다.' : '');
+}
+
+// 보낸 지 20분이 안 된 요청
+function swcAsked_(cohortId) {
+  var asked = null;
+  try { asked = JSON.parse(PropertiesService.getScriptProperties().getProperty(SWC_ASKED) || 'null'); } catch (e) {}
+  return asked && asked.cohort === cohortId && Date.now() - asked.at < SWC_ASKED_MS ? asked : null;
+}
+
+// session 은 옛 웹앱(v45 까지)이 이 요청을 출석 저장으로 읽지 않고 바로 거절하게 하는 말이다
+function swcWebapp_(body) {
+  body.session = '-';
+  var res = UrlFetchApp.fetch(SWC_WEBAPP_URL, { method: 'post', contentType: 'text/plain;charset=utf-8', payload: JSON.stringify(body), muteHttpExceptions: true });
+  try {
+    return JSON.parse(res.getContentText());
+  } catch (e) {
+    throw new Error('응답을 읽을 수 없습니다 (' + res.getResponseCode() + ')');
+  }
+}
+
+function swcOldWebapp_(version) {
+  return '웹앱이 옛 코드(v' + (version || '?') + ')입니다. 웹앱 프로젝트에 doGet v' + SWC_WEBAPP_MIN + ' 을 붙여넣고 배포 관리 → 연필 → 새 버전 으로 배포한 뒤 다시 누르세요.';
 }
 
 // ============================================================================
@@ -884,12 +1047,12 @@ function swcOwnFormulas_(ctx) {
 // 출석부(DB) 3 · 4행을 고친 뒤 누른다. 무엇이 바뀌는지 먼저 보여 주고, '예' 를 눌러야 바꾼다.
 // 끊겨도 다시 누르면 된다 — 옮긴 열은 메모가 새 이름이라 두 번 옮기지 않고, 다른 탭은 저마다 맞는지 본다.
 function plcScheduleAlign() {
-  var ui = SpreadsheetApp.getUi(), title = '일정 맞추기', ctx = swcAlignContext_();
+  var ui = SpreadsheetApp.getUi(), title = '일정 맞추기', started = Date.now(), ctx = swcAlignContext_();
   var plan = swcAlignPlan_(ctx, swcRead_(ctx.roster, ctx.fixed));
   if (plan.errors.length) return swcSay_(ui, title, '아무것도 바꾸지 않았습니다.\n\n❌ 고칠 것\n· ' + plan.errors.join('\n· '));
   if (!plan.source.some(function (s, i) { return s !== i; }) && !plan.laid && !plan.tabs.length) {
     if (plan.unmarked) swcMark_(ctx.roster, plan.book.headerRowIdx, plan.book.from, plan.labels, SWC_HOW_ROSTER);
-    return swcSay_(ui, title, '출석부(DB) 의 일정과 다른 탭이 이미 모두 맞습니다.' + (ctx.isCopy ? '' : swcAlignNext_(ctx, plan.book.weeks)));
+    return swcAlignDone_(ui, title, ctx, plan.book.weeks, '출석부(DB) 의 일정과 다른 탭이 이미 모두 맞습니다.', started);
   }
 
   var ask = (ctx.isCopy ? '이 파일은 사본입니다 — 연습이라 원본 시트 · DB · 앱은 바뀌지 않습니다.\n\n' : '') +
@@ -918,23 +1081,22 @@ function plcScheduleAlign() {
   } finally {
     lock.releaseLock();
   }
-  return swcSay_(ui, title, failed.length
-    ? '출석부(DB) 는 맞췄는데 다 못 맞춘 탭이 있습니다.\n· ' + failed.join('\n· ') + '\n\n고친 뒤 PLC → 일정 맞추기 를 다시 누르면 남은 것만 합니다.'
-    : '일정을 맞췄습니다.' + (plan.moved.length ? ' 옮긴 기록: ' + plan.moved.join(' · ') : '') +
-      (ctx.isCopy ? '\n\n이 파일은 사본입니다. 연습은 여기까지입니다.' : swcAlignNext_(ctx, plan.book.weeks)));
+  if (failed.length) return swcSay_(ui, title, '출석부(DB) 는 맞췄는데 다 못 맞춘 탭이 있습니다.\n· ' + failed.join('\n· ') + '\n\n고친 뒤 PLC → 일정 맞추기 를 다시 누르면 남은 것만 합니다.');
+  return swcAlignDone_(ui, title, ctx, plan.book.weeks, '일정을 맞췄습니다.' + (plan.moved.length ? ' 옮긴 기록: ' + plan.moved.join(' · ') : ''), started);
 }
 
 function swcAlignContext_() {
   var ss = arcBook_(), roster = arcRoster_(ss), now = PropertiesService.getScriptProperties().getProperty(SWC_PROP);
   if (now && ss.getSheetByName(now + ' 준비')) throw new Error("'기수 바꾸기' 가 끝나지 않았습니다. PLC → 기수 전환 → 기수 바꾸기 를 먼저 다시 누르세요.");
+  var activeId = String((sbGet_('cohorts?select=id&is_active=is.true')[0] || {}).id);
   var id = String(roster.getRange(1, 1, 1, 1).getValues()[0][0]).trim();   // 기수를 바꾼 뒤 DB 에 새 기수가 생기기 전이면 활성 기수와 다르다
-  if (!/^\d+기$/.test(id)) id = String((sbGet_('cohorts?select=id&is_active=is.true')[0] || {}).id);
+  if (!/^\d+기$/.test(id)) id = activeId;
   var prevId = (parseInt(id, 10) - 1) + '기';
   var read = function (c) { return sbGetAll_('sessions?select=session_date,label_norm&cohort_id=eq.' + encodeURIComponent(c) + '&order=session_date'); };
   var prev = read(prevId);
   if (!prev.length) throw new Error(prevId + '의 일정이 DB 에 없어 ' + id + ' 날짜의 연도를 정할 수 없습니다.');
   var ref = arcRead_(roster), header = ref.values[ref.layout.headerRowIdx], from = swcCol_(header, '결혼') + 1 || ref.layout.dateCols[0].col;
-  return { ss: ss, roster: roster, isCopy: ss.getId() !== pullTargets_().sheetId, id: id, prevId: prevId, sessions: read(id),
+  return { ss: ss, roster: roster, isCopy: ss.getId() !== pullTargets_().sheetId, id: id, activeId: activeId, prevId: prevId, sessions: read(id),
            lastIso: prev[prev.length - 1].session_date, fixed: header.slice(0, from).map(function (h) { return String(h).trim(); }) };
 }
 
@@ -1063,23 +1225,37 @@ function swcAlignRoster_(ctx, plan) {
   }));
 }
 
-// 앱(DB)에는 어떻게 넣나. 기준은 sync-sheet-to-db.mjs 의 cohortCheckIssues 와 같다
+// 앱(DB)의 일정도 다르면 이어서 넣을지 묻는다
+function swcAlignDone_(ui, title, ctx, weeks, msg, started) {
+  if (ctx.isCopy) return swcSay_(ui, title, msg + '\n\n이 파일은 사본입니다. 연습은 여기까지입니다.');
+  if (ctx.activeId !== ctx.id) return swcSay_(ui, title, msg + '\n\n앱은 아직 ' + ctx.activeId + '입니다. PLC → 기수 전환 → 4. 앱을 새 기수로 바꾸기 를 누르면 이 일정으로 들어갑니다.');
+  var next = swcAlignNext_(ctx, weeks);
+  if (!next) return swcSay_(ui, title, msg);
+  if (!next.sync) return swcSay_(ui, title, msg + '\n\n' + next.text);
+  msg += '\n\n앱에는 아직 옛 일정이 보입니다. ' + next.text + '\n\n지금 앱에도 넣을까요? 보통 1~2분 걸립니다.\n나중에 하려면 아니요 를 누르고, 이 메뉴를 다시 누르면 또 묻습니다.';
+  plcLog_(title + ' — ' + msg);
+  if (ui.alert(title, msg, ui.ButtonSet.YES_NO) !== ui.Button.YES) return msg;
+  return msg + '\n' + swcAppSync_(ui, title, ctx, { skip: next.skip }, started);
+}
+
+// 앱(DB)의 일정과 무엇이 다른가. 같으면 null.
+// skip: 방금 일부러 바꾼 일정인데 동기화의 안전 검사에 걸릴 만큼 크게 바뀌었다 (sync-sheet-to-db.mjs 의 cohortCheckIssues 와 같은 기준)
 function swcAlignNext_(ctx, weeks) {
   var db = {}, iso = swcPlace_(weeks, ctx.lastIso).map(swcIso_);
-  ctx.sessions.forEach(function (s) { db[String(s.session_date).slice(0, 10)] = s.label_norm || ''; });
-  if (!ctx.sessions.length) return '\n\nDB 에는 아직 ' + ctx.id + '가 없습니다. GitHub → Actions → 시트 → DB 동기화 → 기수 ID 에 ' + ctx.id + ", '활성 기수로 지정' 을 켜고 실행하면 이 일정으로 들어갑니다.";
-  var known = iso.filter(function (d) { return db[d] !== undefined; }).length;
   var names = swcNumberSharing_(weeks.map(function (w) { return w.label; })), dbNames = swcNumberSharing_(ctx.sessions.map(function (s) { return s.label_norm || ''; }));
-  var dbName = {};
-  ctx.sessions.forEach(function (s, i) { dbName[String(s.session_date).slice(0, 10)] = dbNames[i]; });
-  var renamed = iso.filter(function (d, i) { return dbName[d] && dbName[d].replace(/^휴강\d+$/, '휴강') !== names[i]; }).length;
+  ctx.sessions.forEach(function (s, i) { db[String(s.session_date).slice(0, 10)] = dbNames[i]; });
+  var known = iso.filter(function (d) { return db[d] !== undefined; }).length;
+  var renamed = iso.filter(function (d, i) { return db[d] && db[d].replace(/^휴강\d+$/, '휴강') !== names[i]; }).length;
   var gone = Object.keys(db).filter(function (d) { return iso.indexOf(d) === -1; });
-  if (!renamed && !gone.length && known === iso.length) return '';
-  return '\n\n이제 앱에 반영합니다\n' + (renamed >= 3 || known < iso.length / 2
-    ? "· GitHub → Actions → 시트 → DB 동기화 에서 '기수 검사 건너뛰기' 를 켜고 한 번 실행하세요. 강의명이 " + renamed + "개 바뀌어 ⟳ 는 안전 검사에 걸려 멈춥니다. 한 번 실행한 뒤로는 ⟳ 가 다시 됩니다."
-    : '· 관리자 화면에서 ⟳ 를 누르세요.') +
-    '\n· 그때까지 앱에는 옛 강의명이 보입니다.' +
-    (gone.length ? '\n· 일정에서 뺀 날짜(' + gone.map(function (d) { return d.slice(5).replace('-', '/'); }).join(' · ') + ')는 DB 에 남아 있어 따로 지워야 합니다.' : '');
+  if (!renamed && !gone.length && known === iso.length) return null;
+  var more = iso.length - known;
+  return {
+    sync: renamed > 0 || more > 0,
+    skip: renamed >= 3 || known < iso.length / 2,
+    text: [renamed ? '강의명이 다른 날짜 ' + renamed + '개' : '', more ? '새 날짜 ' + more + '개' : '',
+           gone.length ? '일정에서 뺀 날짜(' + gone.map(function (d) { return d.slice(5).replace('-', '/'); }).join(' · ') + ')는 DB 에 남아 있어 따로 지워야 합니다 — Claude 에게 알려 주세요' : '']
+      .filter(String).join(' · ') + '.'
+  };
 }
 
 // ============================================================================

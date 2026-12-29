@@ -1168,7 +1168,8 @@ const runCohortCheck = async () => {
   console.error(isNew
     ? '   아무것도 쓰지 않고 멈춥니다. 위에 적힌 것이 모두 맞다면 (주일이 아닌 수업이 있는 등)'
     : '   아무것도 쓰지 않고 멈춥니다. 시트가 맞다면(일정을 통째로 바꿨거나 명단을 크게 정리한 날)');
-  console.error("   Actions → '시트 → DB 동기화' → '기수 검사 건너뛰기' 를 체크하고 다시 돌리세요.");
+  // 시트 메뉴(switchCohort.js swcAppWatch_)는 '기수 검사 건너뛰기' 라는 말로 이 검사에 걸린 것을 알아본다. 이 말을 바꾸면 같이 고친다
+  console.error("   시트 메뉴 PLC → 기수 전환 → 4번 을 누르면 그대로 넣을지 묻습니다 (Actions 에서는 '기수 검사 건너뛰기' 를 체크).");
   if (dryRun) {
     console.error('   (dry-run 이라 원래도 쓰지 않습니다 — 실제 실행이었다면 여기서 멈췄습니다)\n');
     return;

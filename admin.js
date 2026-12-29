@@ -1,5 +1,5 @@
 // 데이터 계층. 백엔드(Supabase)는 이 모듈 안에만 있다.
-import { adminDb, adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=152';
+import { adminDb, adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=153';
 import {
     ensureLoaded,
     getMembers,
@@ -22,12 +22,12 @@ import {
     isTutorRole,
     getOnsite,
     getOnsiteGuests,
-} from './scripts/members-data.js?v=152';
-import { matches as hangulMatches } from './scripts/hangul.js?v=152';
-import { registerServiceWorker } from './scripts/sw-update.js?v=152';
-import { createOnsiteAdmin } from './scripts/onsite.js?v=152';
-import { createKimbapAdmin } from './scripts/kimbap.js?v=152';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=152';
+} from './scripts/members-data.js?v=153';
+import { matches as hangulMatches } from './scripts/hangul.js?v=153';
+import { registerServiceWorker } from './scripts/sw-update.js?v=153';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=153';
+import { createKimbapAdmin } from './scripts/kimbap.js?v=153';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=153';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
@@ -35,7 +35,7 @@ import {
     homeworkSessionKey,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=152';
+} from './scripts/attendance-matrix.js?v=153';
 
 // 로그인 확인. 세션이 없으면 바로 내보내고, 있으면 아직 관리자인지 서버에 묻는다.
 // 연결이 안 돼 모를 때(unknown)는 내보내지 않는다 — 잠깐 끊긴 것으로 작업을 잃게 하지 않는다.
@@ -3177,11 +3177,11 @@ const SYNC_STALE_MS = 26 * 60 * 60 * 1000;
 const SYNC_WARNING_TEXT = {
     'no-cohort-hint': null,
     'cohort-check:dates': '⚠️ 동기화를 멈췄습니다 — 시트 날짜가 이 기수 일정과 거의 겹치지 않습니다'
-        + ' (다른 기수의 시트이거나 고치는 중). 시트가 맞다면 Actions 에서 \'기수 검사 건너뛰기\' 로 다시 돌리세요.',
+        + ' (다른 기수의 시트이거나 고치는 중). 기수를 바꾸는 중이면 출석부 시트에서 PLC → 기수 전환 → 4. 앱을 새 기수로 바꾸기 를 누르세요.',
     'cohort-check:labels': '⚠️ 동기화를 멈췄습니다 — 이미 있는 주차의 이름이 여러 개 바뀝니다.'
-        + ' 시트가 맞다면 Actions 에서 \'기수 검사 건너뛰기\' 로 다시 돌리세요.',
+        + ' 시트가 맞다면 출석부 시트에서 PLC → 일정 맞추기 를 누르세요. 앱에도 넣을지 묻습니다.',
     'cohort-check:roster': '⚠️ 동기화를 멈췄습니다 — 명단의 30% 넘게 시트에서 빠집니다.'
-        + ' 시트가 맞다면 Actions 에서 \'기수 검사 건너뛰기\' 로 다시 돌리세요.',
+        + ' 시트가 맞다면 출석부 시트에서 PLC → 기수 전환 → 4. 앱을 새 기수로 바꾸기 를 누르세요. 그대로 넣을지 묻습니다.',
     'noon-trigger': '⚠️ 정오 동기화 트리거를 만들지 못했습니다 — Apps Script 웹앱 프로젝트에서 plcAuthorize ▶ 로 확인해 주세요.',
     // 받기는 했지만 느렸다. 더 느려지면 동기화가 실패한다 — 그 전에 보이게 (평소 7~21초).
     'gas-slow': '⚠️ 시트(GAS) 응답이 느립니다 — 더 느려지면 동기화가 실패합니다.'

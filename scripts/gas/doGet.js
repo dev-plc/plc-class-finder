@@ -10,6 +10,14 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v46): 시트 메뉴에서 새 기수를 시작한다 (GitHub 을 열지 않는다)
+//   - 시트 메뉴 'PLC → 기수 전환 → 4. 앱을 새 기수로 바꾸기' (switchCohort.js v53) 가 action "sync" 에 번호(ticket)를
+//     붙여 부르면, 그 번호로 시트에 남겨 둔 요청서를 읽어 기수 · 활성 지정 · 기수 검사 건너뛰기를 켜고 돌린다.
+//     이 주소는 공개라 요청에 적힌 말은 믿지 않는다 — 시트를 고칠 수 있는 사람만 요청서를 남길 수 있다 (plcTakeTicket_).
+//   - action "syncStatus": 그 실행이 도는 중인지, 끝났는지, 멈췄으면 까닭이 무엇인지 돌려준다 (plcSyncStatus_).
+//   - 번호가 없는 ⟳ · 정오 동기화는 전과 똑같다. 새 권한 · 새 토큰은 없다 — 붙여넣고 재배포만 하면 된다.
+//   - 해를 넘기는 기수(12월 → 1월)의 '가장 최근 지난 강의' 를 바로 찾는다 (findRecentPastSessionCol_).
+//
 // 핵심 변경 (v45): 김밥 신청 줄을 띄어쓰기가 달라도 찾는다
 //   - '김밥' 탭 주차 칸 수식이 ID 를 한글 · 영문 · 숫자만 남겨 견주게 바뀌었다 (2026-12-29).
 //     앱도 같은 규칙(plcKbKey_)으로 그 사람 줄을 찾는다. 규칙이 갈리면 앱에서 뺀 달이
@@ -204,7 +212,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 45;   // 김밥 신청 줄을 띄어쓰기가 달라도 찾는다 (v44: 한 사람 한 줄)
+var PLC_GAS_VERSION = 46;   // 시트 메뉴에서 새 기수를 시작한다
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -263,33 +271,40 @@ var PLC_EXPORT_COLS = ["team", "location", "role", "gen", "age", "연락처", "�
 
 // 가장 최근 지난 (오늘 포함) 세션 컬럼 index. 없으면 -1.
 // 유일 기준: '출석부(DB)' 시트의 헤더 행 (외부 필터 없음).
+//
+// 머리글에 연도가 없다 (MM/DD). 일정 전체를 올해 · 작년 · 내년에 놓아 보고 오늘과 가장 가까운 쪽을 쓴다
+// (archiveAttendance.js 의 arcLatestSession_ 과 같은 방법). 날짜 하나씩 올해로 읽으면 12월에 시작해 1월로
+// 넘어가는 기수에서 이듬해 1월 수업이 '지난 강의' 가 되고, 1월이 되면 12월 수업들이 앞날이 된다.
 function findRecentPastSessionCol_(headers, todayNorm) {
-  var bestIdx = -1;
-  var bestDate = null;
+  var cols = [];
   for (var k = 0; k < headers.length; k++) {
-    var hValue = headers[k];
-    var dateObj = null;
-    if (hValue instanceof Date) {
-      dateObj = new Date(hValue.getFullYear(), hValue.getMonth(), hValue.getDate());
-    } else {
-      var s = String(hValue || '').trim();
-      var m1 = s.match(/(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})/);
-      var m2 = s.match(/(\d{1,2})[\/\.\-](\d{1,2})/);
-      if (m1) {
-        dateObj = new Date(parseInt(m1[1],10), parseInt(m1[2],10)-1, parseInt(m1[3],10));
-      } else if (m2) {
-        dateObj = new Date(todayNorm.getFullYear(), parseInt(m2[1],10)-1, parseInt(m2[2],10));
-      }
-    }
-    if (!dateObj) continue;
-    if (dateObj.getTime() <= todayNorm.getTime()) {
-      if (!bestDate || dateObj.getTime() > bestDate.getTime()) {
-        bestDate = dateObj;
-        bestIdx = k;
-      }
-    }
+    var h = headers[k];
+    if (h instanceof Date) { cols.push({ idx: k, m: h.getMonth() + 1, d: h.getDate() }); continue; }
+    var s = String(h || '').trim();
+    var m1 = s.match(/\d{4}\.\s*(\d{1,2})\.\s*(\d{1,2})/);
+    var m2 = m1 || s.match(/(\d{1,2})[\/\.\-](\d{1,2})/);
+    if (m2) cols.push({ idx: k, m: parseInt(m2[1], 10), d: parseInt(m2[2], 10) });
   }
-  return bestIdx;
+  if (!cols.length) return -1;
+
+  var t0 = todayNorm.getTime(), y = todayNorm.getFullYear();
+  var place = function (year) {
+    var prev = null;
+    return cols.map(function (c) {
+      if (prev !== null && prev - c.m > 6) year++;   // 일정 안에서 해가 넘어갔다
+      prev = c.m;
+      return new Date(year, c.m - 1, c.d).getTime();
+    });
+  };
+  var away = function (times) {
+    return Math.max(0, Math.min.apply(null, times) - t0, t0 - Math.max.apply(null, times));
+  };
+  var times = [place(y), place(y - 1), place(y + 1)]
+    .reduce(function (p, q) { return away(q) < away(p) ? q : p; });
+
+  var best = -1;
+  times.forEach(function (t, i) { if (t <= t0 && (best === -1 || t > times[best])) best = i; });
+  return best === -1 ? -1 : cols[best].idx;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -447,48 +462,144 @@ var PLC_SYNC_MIN_INTERVAL_MS = 60 * 1000;
 // 출석은 여기서 다루지 않는다. 시트에 붙은 프로젝트의 10분 트리거
 // (pushAttendanceToDb)가 가져온다 — 이 파일과는 다른 프로젝트라 부를 수도 없다.
 // 여기가 요청하는 것은 명단·편성·위치·과제 제출기록·김밥이다.
-function plcRequestSync_() {
-  var props = PropertiesService.getScriptProperties();
-  var token = props.getProperty("GH_TOKEN");
-  if (!token) {
+//
+// ticketId 는 시트 메뉴가 붙인다 (plcTakeTicket_). ⟳ · 정오 트리거는 붙이지 않는다.
+function plcRequestSync_(ticketId) {
+  var gh = plcGh_();
+  if (!gh.token) {
     return { success: false, message: "GH_TOKEN 이 없습니다. Apps Script → 프로젝트 설정 → 스크립트 속성에 넣어 주세요." };
   }
 
-  // 연타 방지. 마지막 요청 시각을 캐시에 둔다 (스크립트 속성은 쓰기가 느리다).
+  // 입력은 비운다 — 기본값(기수 자동, 출석 가져오기 꺼짐)이 평소 설정이다
+  var inputs = {};
   var cache = CacheService.getScriptCache();
-  if (cache.get("plc_sync_recent")) {
+  if (ticketId) {
+    var ask = plcTakeTicket_(ticketId);
+    if (!ask) return { success: false, message: "시트에서 요청을 찾지 못했습니다. 원본 시트의 메뉴에서 다시 눌러 주세요." };
+    inputs = { cohort: ask.cohort, activate: String(ask.activate === true),
+               skip_cohort_check: String(ask.skip === true), ticket: ticketId };
+  } else if (cache.get("plc_sync_recent")) {
+    // 연타 방지. 마지막 요청 시각을 캐시에 둔다 (스크립트 속성은 쓰기가 느리다).
     return { success: false, message: "방금 요청했습니다. 1분 뒤에 다시 눌러 주세요." };
   }
 
-  var repo = props.getProperty("GH_REPO") || PLC_GH_REPO_DEFAULT;
-  var wf = props.getProperty("GH_WORKFLOW") || PLC_GH_WORKFLOW_DEFAULT;
+  var res = UrlFetchApp.fetch(gh.api + "/actions/workflows/" + gh.wf + "/dispatches", {
+    method: "post",
+    contentType: "application/json",
+    headers: gh.headers,
+    payload: JSON.stringify({ ref: "main", inputs: inputs }),
+    muteHttpExceptions: true
+  });
 
-  var res = UrlFetchApp.fetch(
-    "https://api.github.com/repos/" + repo + "/actions/workflows/" + wf + "/dispatches", {
-      method: "post",
-      contentType: "application/json",
-      headers: {
-        Authorization: "Bearer " + token,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28"
-      },
-      // 입력은 비운다 — 기본값(기수 자동, 출석 가져오기 꺼짐)이 평소 설정이다
-      payload: JSON.stringify({ ref: "main", inputs: {} }),
-      muteHttpExceptions: true
-    });
-
-  var code = res.getResponseCode();
-  if (code === 204) {
+  if (res.getResponseCode() === 204) {
     cache.put("plc_sync_recent", "1", Math.ceil(PLC_SYNC_MIN_INTERVAL_MS / 1000));
     return { success: true, message: "동기화를 요청했습니다. 보통 1~2분 걸립니다." };
   }
+  return { success: false, message: plcGhError_(res, gh) };
+}
+
+// GitHub 을 부를 때 쓰는 값. 토큰은 이 프로젝트의 스크립트 속성에만 있다.
+function plcGh_() {
+  var props = PropertiesService.getScriptProperties();
+  var token = props.getProperty("GH_TOKEN");
+  var repo = props.getProperty("GH_REPO") || PLC_GH_REPO_DEFAULT;
+  return {
+    token: token, repo: repo,
+    wf: props.getProperty("GH_WORKFLOW") || PLC_GH_WORKFLOW_DEFAULT,
+    api: "https://api.github.com/repos/" + repo,
+    headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28" }
+  };
+}
+
+function plcGhError_(res, gh) {
+  var code = res.getResponseCode();
   if (code === 401 || code === 403) {
-    return { success: false, message: "GitHub 토큰이 거부됐습니다 (" + code + "). 권한(Actions: read and write)과 만료일을 확인하세요." };
+    return "GitHub 토큰이 거부됐습니다 (" + code + "). 권한(Actions: read and write)과 만료일을 확인하세요.";
   }
   if (code === 404) {
-    return { success: false, message: "워크플로를 찾지 못했습니다. GH_REPO / GH_WORKFLOW 를 확인하세요 (" + repo + " · " + wf + ")." };
+    return "워크플로를 찾지 못했습니다. GH_REPO / GH_WORKFLOW 를 확인하세요 (" + gh.repo + " · " + gh.wf + ").";
   }
-  return { success: false, message: "GitHub " + code + ": " + res.getContentText().slice(0, 200) };
+  return "GitHub " + code + ": " + res.getContentText().slice(0, 200);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 시트 메뉴가 부르는 동기화 (v46)
+//
+// 새 기수를 시작하려면 '활성 기수로 지정' 을 켜고 워크플로를 돌려야 한다. 전에는 사람이 GitHub 화면에서 했는데,
+// 앱을 맡는 분이 모두 GitHub 을 다룰 줄 아는 것은 아니다. 그래서 시트 메뉴가 이 웹앱에 부탁한다.
+//
+// 이 주소는 공개라 "기수를 바꿔 달라" 는 말만 믿으면 누구나 앱의 기수를 바꿀 수 있다. 그래서 시트 메뉴는
+// 요청서(어느 기수 · 무엇을 켤지)를 **시트 파일의 숨은 메타데이터**에 남기고 번호만 보낸다. 여기서는 같은 시트에서
+// 그 번호의 요청서를 찾아 거기 적힌 대로만 한다. 시트를 고칠 수 있는 사람만 요청서를 남길 수 있으므로
+// 열쇠를 따로 만들어 나눠 줄 필요가 없다. 요청서는 한 번 쓰면 지우고, 10분이 지나면 받지 않는다.
+// ═══════════════════════════════════════════════════════════════════════════
+var PLC_TICKET_KEY = "PLC_SYNC_REQUEST";   // switchCohort.js 의 SWC_TICKET 과 같다
+var PLC_TICKET_MAX_MS = 10 * 60 * 1000;
+
+function plcTicketId_(v) {
+  var id = String(v == null ? "" : v);
+  return /^[0-9a-f]{12,40}$/.test(id) ? id : "";
+}
+
+function plcTakeTicket_(ticketId) {
+  var id = plcTicketId_(ticketId), found = null, now = Date.now();
+  if (!id) return null;
+  SpreadsheetApp.openById(SHEET_ID).createDeveloperMetadataFinder().withKey(PLC_TICKET_KEY).find()
+    .forEach(function (meta) {
+      var ask = null;
+      try { ask = JSON.parse(meta.getValue()); } catch (e) {}
+      var fresh = ask && Math.abs(now - Number(ask.at)) < PLC_TICKET_MAX_MS;
+      if (fresh && ask.id === id && /^\d+기$/.test(ask.cohort)) found = ask;
+      if (!fresh || ask.id === id) meta.remove();
+    });
+  return found;
+}
+
+// 그 번호의 실행이 어떻게 됐나.
+//   state  waiting 아직 시작 전 · running 도는 중 · ok 끝남 · failed 멈춤(lines 에 까닭) · cancelled 다른 실행에 밀림
+function plcSyncStatus_(ticketId) {
+  var id = plcTicketId_(ticketId), gh = plcGh_();
+  if (!id) return { success: false, message: "번호가 없습니다." };
+  if (!gh.token) return { success: false, message: "GH_TOKEN 이 없습니다. 웹앱 프로젝트의 스크립트 속성에 넣어 주세요." };
+
+  var get = function (path) { return UrlFetchApp.fetch(gh.api + path, { headers: gh.headers, muteHttpExceptions: true, followRedirects: false }); };
+  var res = get("/actions/workflows/" + gh.wf + "/runs?event=workflow_dispatch&per_page=15");
+  if (res.getResponseCode() !== 200) return { success: false, message: plcGhError_(res, gh) };
+
+  var run = (JSON.parse(res.getContentText()).workflow_runs || []).filter(function (r) {
+    return String(r.display_title || r.name || "").indexOf(id) !== -1;
+  })[0];
+  if (!run) return { success: true, state: "waiting" };
+  if (run.status !== "completed") return { success: true, state: run.status === "in_progress" ? "running" : "waiting" };
+  if (run.conclusion === "success") {
+    CacheService.getScriptCache().remove("plc_refs");   // 지난 기수 명단을 10분 동안 기억하고 있다 — 바로 새 기수로 저장되게
+    return { success: true, state: "ok" };
+  }
+  if (run.conclusion === "cancelled") return { success: true, state: "cancelled" };
+
+  var lines = [];
+  try {
+    var job = (JSON.parse(get("/actions/runs/" + run.id + "/jobs").getContentText()).jobs || [])[0];
+    // 로그는 다른 주소로 넘겨준다. 거기에 토큰을 같이 보내면 거절당하므로 따로 부른다
+    var h = get("/actions/jobs/" + job.id + "/logs").getAllHeaders();
+    lines = plcLogReason_(UrlFetchApp.fetch(h.Location || h.location, { muteHttpExceptions: true }).getContentText());
+  } catch (e) {
+    lines = ["로그를 읽지 못했습니다: " + e.message];
+  }
+  return { success: true, state: "failed", lines: lines };
+}
+
+// 동기화 로그에서 멈춘 까닭만 — '❌' 줄부터 실패 표시 앞까지. 로그에는 이름이 없다 (건수 · 날짜 · 강의명만).
+function plcLogReason_(log) {
+  var lines = String(log || "").split("\n").map(function (l) {
+    return l.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(/\s+$/, "");
+  });
+  var end = lines.findIndex(function (l) { return l.indexOf("##[error]") === 0; });
+  if (end === -1) end = lines.length;
+  var start = lines.findIndex(function (l) { return l.indexOf("❌") === 0; });
+  if (start === -1 || start > end) start = Math.max(0, end - 6);
+  return lines.slice(start, end).filter(function (l) { return l.trim() && l.indexOf("##[") !== 0; }).slice(0, 20);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1247,10 +1358,15 @@ function doPost(e) {
   try {
     var probe = JSON.parse(e.postData.contents);
     if (probe && probe.action === "sync") {
-      var r = plcRequestSync_();
+      var r = plcRequestSync_(probe.ticket);
       return output.setContent(JSON.stringify({
         success: r.success, version: currentVersion, message: r.message
       }));
+    }
+    if (probe && probe.action === "syncStatus") {
+      var st = plcSyncStatus_(probe.ticket);
+      st.version = currentVersion;
+      return output.setContent(JSON.stringify(st));
     }
   } catch (probeErr) {
     return fail(probe && probe.action ? probeErr.message : "요청을 읽지 못했습니다: " + probeErr.message);
