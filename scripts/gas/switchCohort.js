@@ -5,9 +5,16 @@
 //   웹앱 프로젝트(doGet.js)가 아니다. 재배포는 필요 없다 — 저장만 하면 된다.
 //
 // PLC → 기수 전환 (메뉴는 pullAttendance.js 의 plcAddMenu). 차례는 COHORT_SWITCH.md:
-//   1. 다음 기수 준비 탭     '4기 준비' 탭을 만든다. 지금 명단과 섞이지 않게 거기서 명단 · 일정을 짠다
+//   1. 다음 기수 준비 탭     '4기 준비' 탭을 만들고 출석부(DB) 에 남아 있는 분들을 옮겨 적는다. 거기서 명단 · 일정을 짠다
 //   2. 지난 기록 넣기        지난 기수들의 기록을 강의 이름에 맞춰 준비 탭에 채운다 (◎ · X · 과제)
 //   3. 기수 바꾸기           3기를 '미수료자(3기)' 로 보관하고 출석부(DB) 를 준비 탭의 내용으로 바꾼다
+//
+// 핵심 변경 (v48):
+//   - 준비 탭을 만들 때 '미배정' 뿐 아니라 **출석부(DB) 에 남아 있는 분을 모두** 옮긴다. 이 교육은 중간에 들어와 다음 기수로
+//     이어 듣는 분이 대부분이다 (3기 끝에 조가 있는 82명 중 수료는 11명). v47 은 그분들을 손으로 적게 했다.
+//     빼는 것은 다 마친 분뿐이고, 역할(튜터 · 서브튜터)이 있으면 마쳤어도 옮긴다. 규칙은 swcPeople_ 한 곳.
+//   - 이미 만든 준비 탭에도 빠진 분을 더할 수 있다 (1번을 다시 누른다). 2 · 3번은 빠진 분을 이름으로 알려 준다.
+//   - 지난 기록은 DB 와 함께 지금 출석부(DB) 의 칸도 본다 (아직 DB 에 안 올라간 값까지).
 //
 // 핵심 변경 (v47):
 //   - 처음 만듦. 전에는 사람이 출석부(DB) 의 줄을 지우고 수식 · 날짜를 고친 뒤, DB 에만 찍힌 ◎ 를
@@ -23,7 +30,7 @@
 //   보관 탭이 다 되어 이름까지 붙은 뒤에만 출석부(DB) 를 건드린다. 중간에 끊기면(실행 6분 한도 등) 준비 탭이
 //   남아 있으므로 같은 메뉴를 다시 누르면 이어서 한다 (스크립트 속성 PLC_SWITCHING).
 
-var SWC_VERSION = 47;   // 머리말의 '핵심 변경' 과 같이 올린다
+var SWC_VERSION = 48;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 var SWC_PROP      = 'PLC_SWITCHING';   // 보관을 마치고 채우는 중인 새 기수 ('4기')
 var SWC_WAIT_TEAM = '미배정';
@@ -43,11 +50,13 @@ function plcNextPrepare() {
   var ctx = swcContext_();
   var have = ctx.ss.getSheetByName(ctx.prepName);
   var title = ctx.nextId + ' 준비 탭';
+  var added = have && swcOfferMissing_(ui, title, ctx, have);
+  if (added) { ctx.ss.setActiveSheet(have); return swcSay_(ui, title, added); }
   if (!have && ctx.ss.getSheetByName(ctx.archiveName)) return swcSay_(ui, title, '시트는 이미 ' + ctx.nextId + '로 바꿨습니다.\n\n' + swcNextSteps_(ctx, []));
 
   var r = ui.prompt(title,
     (have ? "'" + ctx.prepName + "' 탭이 이미 있습니다. 적어 둔 명단은 그대로 둡니다.\n\n날짜를 다시 놓으려면 첫 수업 날짜를 적으세요 (예: 2027-03-07).\n그냥 열려면 비워 두고 확인을 누르세요."
-          : ctx.nowId + '와 섞이지 않게 ' + ctx.nextId + ' 명단과 일정을 짤 탭을 만듭니다. 지금 출석부(DB) 는 바뀌지 않습니다.\n\n' +
+          : ctx.nowId + '와 섞이지 않게 ' + ctx.nextId + ' 명단과 일정을 짤 탭을 만듭니다. 출석부(DB) 에 남아 있는 분들을 옮겨 적고 지난 기록을 채웁니다. 지금 출석부(DB) 는 바뀌지 않습니다.\n\n' +
             '첫 수업 날짜를 적으세요 (예: 2027-03-07). 한 주씩 끝까지 채웁니다.\n아직 모르면 비워 두고 확인을 누르세요.'),
     ui.ButtonSet.OK_CANCEL);
   if (r.getSelectedButton() !== ui.Button.OK) return '취소';
@@ -65,11 +74,11 @@ function plcNextPrepare() {
   var fill = swcFill_(ctx, made.sheet);
   ctx.ss.setActiveSheet(made.sheet);
   ctx.ss.moveActiveSheet(ctx.roster.getIndex() + 1);
-  var msg = "'" + ctx.prepName + "' 탭을 만들었습니다.\n" +
-    (made.moved ? "\n'미배정' " + made.moved + '명을 옮겨 적었습니다' + (made.dup ? ' (같은 아이디 ' + made.dup + '줄은 하나로)' : '') + '.\n' + swcFillText_(fill) + '\n' : '') +
-    '\n1. Team 에 조, ID 에 아이디를 적습니다. 이어 듣는 분도 조와 아이디만 적으면 됩니다 (튜터 · 장소 · 나이는 저절로).\n' +
-    '2. 3행 강의명과 4행 날짜를 확인합니다. 휴강 주가 다르면 강의명을 옮기고, 주차 수가 다르면 열을 넣거나 지웁니다.\n' +
-    '3. 다 적으면 PLC → 기수 전환 → 지난 기록 넣기.\n\n' +
+  var msg = "'" + ctx.prepName + "' 탭을 만들었습니다.\n\n" + swcPeopleText_(ctx, made.people) + '\n\n' + swcFillText_(fill) + '\n\n' +
+    '1. ' + ctx.nextId + ' 에 안 오실 분은 줄을 지웁니다 (' + ctx.nowId + ' 기록은 보관 탭에 남습니다). 새로 오실 분은 맨 아래 빈 줄에 Team 과 ID 만 적습니다.\n' +
+    '2. Team 을 ' + ctx.nextId + ' 조로 고칩니다. 지금은 ' + ctx.nowId + " 조 그대로입니다. 다 고쳤으면 Team 열(I) 머리의 ▼ → '시트 정렬, A → Z' 로 같은 조를 모읍니다.\n" +
+    '3. 3행 강의명과 4행 날짜를 확인합니다. 휴강 주가 다르면 강의명을 옮기고, 주차 수가 다르면 열을 넣거나 지웁니다.\n' +
+    '4. 다 되면 PLC → 기수 전환 → 지난 기록 넣기.\n\n' +
     ctx.nowId + '가 끝날 때까지 언제든 고쳐도 됩니다. 앱에는 보이지 않습니다.';
   ui.alert(title, msg, ui.ButtonSet.OK);
   return msg;
@@ -94,8 +103,7 @@ function plcNextSwitch() {
   var title = '기수 바꾸기';
   var ctx = swcContext_();
   var props = PropertiesService.getScriptProperties();
-  // 보관 탭이 없으면 이어서 하지 않는다 — 버전 기록으로 되돌린 시트에서 보관 없이 3기를 덮지 않게
-  var resuming = props.getProperty(SWC_PROP) === ctx.nextId && !!ctx.ss.getSheetByName(ctx.archiveName);
+  var resuming = ctx.resuming;
   var prep = ctx.ss.getSheetByName(ctx.prepName);
 
   if (!prep) {
@@ -179,29 +187,14 @@ function swcMakePrep_(ctx, firstDate) {
   plcSheetMatchesCohort_(L.dateCols, ctx.sessions, ctx.nowId);
   var hr = L.headerRowIdx, first = hr + 2;                         // 첫 데이터 줄 (1부터)
   var from = L.dateCols[0].col, to = L.dateCols[L.dateCols.length - 1].col, width = to + 3;   // + 수료 · 결석횟수
-  var idCol = swcCol_(src.values[hr], 'id'), teamCol = swcCol_(src.values[hr], 'team');
+  var idCol = swcCol_(src.values[hr], 'id');
   var tpl = swcTemplates_(src, hr + 1, from, idCol);
 
-  // '미배정' 은 다음 기수에 오실 분들이다. 같은 아이디가 두 줄이면 하나로.
-  var people = [], seen = {}, dup = 0;
-  for (var r = hr + 1; r < src.values.length; r++) {
-    var id = pullNormalizeId_(src.values[r][idCol]);
-    if (!id || String(src.values[r][teamCol]).trim() !== SWC_WAIT_TEAM) continue;
-    if (seen[id]) { dup++; continue; }
-    seen[id] = 1;
-    people.push(src.values[r]);
-  }
-
+  var who = swcPeople_(ctx, src), people = who.move;
   var n = Math.min(SWC_MAX_ROWS, Math.max(SWC_PREP_ROWS, people.length + 40));
+  if (people.length > n) throw new Error("명단이 '김밥' 탭이 받는 " + SWC_MAX_ROWS + '줄보다 깁니다.');
   var rows = [];
-  for (var i = 0; i < n; i++) {
-    var row = [];
-    for (var c = 0; c < width; c++) {
-      var v = people[i] && c < from && !tpl[c] ? arcKeepText_(people[i][c]) : '';
-      row.push(c === idCol && people[i] ? String(people[i][c]).replace(/\s/g, '') : v);
-    }
-    rows.push(row);
-  }
+  for (var i = 0; i < n; i++) rows.push(swcRow_(people[i], tpl, idCol, from, width));
 
   // 나눔이 둘 이상이면 이름을 다르게. 같으면 김밥에서 '그 주만' 신청을 가릴 수 없다
   var labels = L.dateCols.map(function (d) { return swcSquash_(d.label); }), k = 0;
@@ -227,7 +220,110 @@ function swcMakePrep_(ctx, firstDate) {
     try { ctx.ss.deleteSheet(copy); } catch (e2) {}                // 반쯤 된 탭을 남기지 않는다
     throw e;
   }
-  return { sheet: copy, moved: people.length, dup: dup };
+  return { sheet: copy, people: who };
+}
+
+// 출석부(DB) 의 누구를 다음 기수로 옮기나 — 이 규칙은 여기 한 곳에만 있다
+//   옮긴다: 남아 있는 분 모두 (이어 듣는 분 · 튜터 · '미배정')
+//   안 옮긴다: 조가 있고 역할은 없는 분 가운데 16강을 다 마쳤거나(시트 '수료' 의 O) 이미 '수료자(3기)' 탭에 있는 분
+// { move: [{ id, row, team, fresh }], done: [아이디], over: [그중 과제가 3번을 넘는 아이디], near: [옮긴 분 가운데 '수료' 가 △ 인 아이디],
+//   dup: 같은 아이디라 하나로 합친 줄 수 }
+function swcPeople_(ctx, src) {
+  var L = src.layout, hr = L.headerRowIdx, header = src.values[hr];
+  var idCol = swcCol_(header, 'id'), teamCol = swcCol_(header, 'team'), roleCol = swcCol_(header, 'role');
+  var weeks = L.dateCols.filter(function (d) { return SWC_LECTURES.indexOf(swcSquash_(d.label)) !== -1; });
+  var gone = swcDoneTab_(ctx);
+  var out = { move: [], done: [], over: [], near: [], dup: 0 }, at = {};
+  for (var r = hr + 1; r < src.values.length; r++) {
+    var row = src.values[r], id = pullNormalizeId_(row[idCol]);
+    if (!id) continue;
+    var n = { 'O': 0, '◎': 0, '과제': 0, 'X': 0 }, marked = false;
+    weeks.forEach(function (d) {
+      var v = String(row[d.col] == null ? '' : row[d.col]).trim().toUpperCase();
+      if (v) marked = true;
+      if (n[v] !== undefined) n[v]++;
+    });
+    var team = String(row[teamCol]).trim(), stay = team === SWC_WAIT_TEAM || (roleCol !== -1 && String(row[roleCol]).trim() !== '');
+    var heard = n['O'] + n['◎'] + n['과제'];
+    if (!stay && (gone[id] || heard === SWC_LECTURES.length)) {
+      if (out.done.indexOf(id) === -1) out.done.push(id);
+      if (!gone[id] && n['과제'] > 3) out.over.push(id);
+      continue;
+    }
+    var p = { id: id, row: row, team: team, fresh: !marked };
+    if (at[id] !== undefined) {                                      // 같은 아이디 두 줄 — 조가 있는 줄을 남긴다
+      out.dup++;
+      if (out.move[at[id]].team === SWC_WAIT_TEAM && team !== SWC_WAIT_TEAM) out.move[at[id]] = p;
+    } else {
+      at[id] = out.move.length;
+      out.move.push(p);
+    }
+    if (!stay && n['X'] <= 3 && heard + n['X'] >= 14) out.near.push(id);
+  }
+  out.done = out.done.filter(function (id) { return at[id] === undefined; });   // 다 마쳤지만 '미배정' 줄도 있는 분은 다시 오실 분이다
+  return out;
+}
+
+// '수료자(3기)' 탭에 이미 옮겨 둔 분들
+function swcDoneTab_(ctx) {
+  var ids = {}, tab = ctx.ss.getSheetByName('수료자(' + ctx.nowId + ')');
+  if (!tab) return ids;
+  var v = tab.getRange(1, 1, tab.getMaxRows(), tab.getMaxColumns()).getValues(), idCol = -1;
+  for (var r = 0; r < v.length; r++) {
+    if (idCol === -1) { if (r < 10) idCol = swcCol_(v[r], 'id'); continue; }
+    var id = pullNormalizeId_(v[r][idCol]);
+    if (id) ids[id] = 1;
+  }
+  return ids;
+}
+
+// 준비 탭의 한 줄. 수식 열과 주차 칸은 비워 둔다 (수식 · 지난 기록은 따로 채운다).
+// 이어 듣는 분의 .note · 텔레그램 · 안내문자 · 김밥은 지난 기수의 것이라 옮기지 않는다 — 보관 탭에 남는다.
+function swcRow_(p, tpl, idCol, from, width) {
+  var row = [];
+  for (var c = 0; c < width; c++) {
+    if (!p || c >= from || tpl[c] || (!p.fresh && c < 4)) row.push('');
+    else row.push(c === idCol ? String(p.row[c]).replace(/\s/g, '') : arcKeepText_(p.row[c]));
+  }
+  return row;
+}
+
+function swcList_(a) { return a.slice(0, 15).join(', ') + (a.length > 15 ? ' 외 ' + (a.length - 15) + '명' : ''); }
+
+function swcPeopleText_(ctx, who) {
+  var wait = who.move.filter(function (p) { return p.team === SWC_WAIT_TEAM; }).length;
+  return '출석부(DB) 에서 ' + who.move.length + "명을 옮겨 적었습니다 — 조가 있는 분 " + (who.move.length - wait) + "명 · '미배정' " + wait + '명' +
+    (who.dup ? ' (같은 아이디 ' + who.dup + '줄은 하나로)' : '') +
+    (who.done.length ? '\n\n다 마쳐서 옮기지 않은 분 ' + who.done.length + '명: ' + swcList_(who.done) +
+      (who.over.length ? '\n이 가운데 과제가 3번을 넘는 분: ' + swcList_(who.over) + ' — 수료가 맞는지 보세요. 아니면 준비 탭에 Team 과 ID 를 적습니다.' : '') : '') +
+    (who.near.length ? "\n\n'수료' 가 △ 인 분 " + who.near.length + '명도 옮겼습니다. 수료로 하실 분은 줄을 지우세요: ' + swcList_(who.near) : '');
+}
+
+// 출석부(DB) 에는 있는데 준비 탭에 없는 분들. 바꾸는 중에 끊겼으면 출석부(DB) 가 이미 새 명단일 수 있어 보지 않는다.
+function swcMissing_(ctx, book) {
+  if (ctx.resuming) return [];
+  var have = {};
+  for (var r = book.headerRowIdx + 1; r < book.values.length; r++) have[pullNormalizeId_(book.values[r][book.idCol])] = 1;
+  return swcPeople_(ctx, arcRead_(ctx.roster)).move.filter(function (p) { return !have[p.id]; });
+}
+
+// 이미 있는 준비 탭에 빠진 분을 더할지 묻는다. 줄을 일부러 지웠을 수 있어 말없이 더하지 않는다.
+function swcOfferMissing_(ui, title, ctx, prep) {
+  var book = swcRead_(prep, ctx.fixed), miss = swcMissing_(ctx, book);
+  if (!miss.length) return null;
+  var ids = miss.map(function (p) { return p.id; });
+  if (ui.alert(title, '출석부(DB) 에는 있는데 ' + "'" + ctx.prepName + "' 에 없는 분이 " + miss.length + '명 있습니다.\n\n' + swcList_(ids) +
+      '\n\n더 옮겨 적을까요? 안 오실 분이라 지우신 것이면 아니요를 누르세요.', ui.ButtonSet.YES_NO) !== ui.Button.YES) return null;
+
+  var tpl = swcTemplates_(book, book.headerRowIdx + 1, book.from, book.idCol), last = book.headerRowIdx;
+  for (var r = book.headerRowIdx + 1; r < book.values.length; r++) {
+    if (String(book.values[r][book.idCol]).trim() || String(book.values[r][book.teamCol]).trim()) last = r;
+  }
+  swcFitRows_(prep, Math.max(book.values.length, last + 2 + miss.length));
+  var rows = miss.map(function (p) { return swcRow_(p, tpl, book.idCol, book.from, book.to + 3); });
+  swcFormulas_(rows, tpl, last + 2, book.from, book.to, book.idCol, book.headerRowIdx);
+  prep.getRange(last + 2, 1, rows.length, book.to + 3).setValues(rows);
+  return miss.length + "명을 '" + ctx.prepName + "' 맨 아래에 더했습니다. 같은 조끼리 붙여 두세요.\n\n" + swcFillText_(swcFill_(ctx, prep));
 }
 
 function swcLayDates_(sheet, book, firstDate) {
@@ -271,7 +367,7 @@ function swcFill_(ctx, prep) {
   var book = swcRead_(prep, ctx.fixed);
   var rank = { '': 0, 'X': 1, '과제': 2, '◎': 3 };
   var out = { people: 0, known: 0, cells: { '◎': 0, 'X': 0, '과제': 0 }, byCohort: {}, similar: [], full: [] };
-  var block = [], changed = 0;
+  var block = [], changed = 0, roleCol = swcCol_(book.values[book.headerRowIdx], 'role');
 
   for (var r = book.headerRowIdx + 1; r < book.values.length; r++) {
     var row = book.values[r], id = pullNormalizeId_(row[book.idCol]), rec = past.people[id];
@@ -294,7 +390,7 @@ function swcFill_(ctx, prep) {
       if (next === '◎' && SWC_LECTURES.indexOf(w.label) !== -1) done++;
       line.push(next === cur ? raw : next);
     });
-    if (id && done === SWC_LECTURES.length) out.full.push(id);
+    if (id && done === SWC_LECTURES.length && !(roleCol !== -1 && String(row[roleCol]).trim())) out.full.push(id);
     block.push(line);
   }
   if (changed) {
@@ -308,42 +404,52 @@ function swcFill_(ctx, prep) {
 // 지난 기수 기록을 사람마다 모은다. { people: { 아이디: { marks: {강의: 값}, cohorts: [기수] } }, names: { 이름: [아이디] } }
 function swcPast_(ctx) {
   var people = {}, names = {};
+  var add = function (cohortId, id, lecture, mark) {
+    if (!id || !lecture) return;
+    if (!people[id]) {
+      people[id] = { marks: {}, cohorts: [] };
+      var name = id.replace(/\d+$/, '');
+      (names[name] || (names[name] = [])).push(id);
+    }
+    var p = people[id];
+    if (p.cohorts.indexOf(cohortId) === -1) p.cohorts.push(cohortId);
+    if (mark === '◎' || !p.marks[lecture]) p.marks[lecture] = mark;
+  };
+  var read = function (cohortId, id, lecture, value) {
+    var st = String(value == null ? '' : value).trim().toUpperCase();
+    if (st === 'O' || st === '◎') add(cohortId, id, lecture, '◎');
+    else if (st === 'X' || st === '과제') add(cohortId, id, lecture, st);
+  };
+
+  // 지금 출석부(DB) — 원본이고, DB 에 아직 없는 분 · 아직 안 올라간 값도 여기 있다
+  var src = ctx.resuming ? null : arcRead_(ctx.roster), idCol = src && swcCol_(src.values[src.layout.headerRowIdx], 'id');
+  for (var r = src ? src.layout.headerRowIdx + 1 : 0; src && r < src.values.length; r++) {
+    src.layout.dateCols.forEach(function (d) {
+      var lecture = swcSquash_(d.label);
+      if (SWC_LECTURES.indexOf(lecture) !== -1) read(ctx.nowId, pullNormalizeId_(src.values[r][idCol]), lecture, src.values[r][d.col]);
+    });
+  }
+
   ctx.pastIds.forEach(function (cohortId) {                        // 최근 기수부터
     var enc = encodeURIComponent(cohortId);
     var label = {};
     sbGetAll_('sessions?select=session_date,label_norm&is_class=is.true&cohort_id=eq.' + enc + '&order=session_date')
       .forEach(function (s) { if (s.label_norm) label[s.session_date] = s.label_norm; });
-    var put = function (m, lecture, mark) {
-      var id = pullNormalizeId_(String(m.name || '') + String(m.phone || ''));
-      if (!id || !lecture) return;
-      if (!people[id]) {
-        people[id] = { marks: {}, cohorts: [] };
-        var name = id.replace(/\d+$/, '');
-        (names[name] || (names[name] = [])).push(id);
-      }
-      var p = people[id];
-      if (p.cohorts.indexOf(cohortId) === -1) p.cohorts.push(cohortId);
-      if (mark === '◎' || !p.marks[lecture]) p.marks[lecture] = mark;
-    };
+    var who = function (m) { return pullNormalizeId_(String(m.name || '') + String(m.phone || '')); };
     sbGetAll_('attendance?select=member_id,session_date,status,members!inner(cohort_id,name,phone)&members.cohort_id=eq.' + enc + '&order=member_id,session_date')
-      .forEach(function (a) {
-        var st = String(a.status == null ? '' : a.status).trim().toUpperCase();
-        if (st === 'O' || st === '◎') put(a.members, label[a.session_date], '◎');
-        else if (st === 'X' || st === '과제') put(a.members, label[a.session_date], st);
-      });
+      .forEach(function (a) { read(cohortId, who(a.members), label[a.session_date], a.status); });
     sbGetAll_('v_makeup_detail?select=member_id,name,phone,session_label&counted=is.true&cohort_id=eq.' + enc + '&order=member_id,session_label')
-      .forEach(function (d) { put(d, d.session_label, '◎'); });
+      .forEach(function (d) { add(cohortId, who(d), d.session_label, '◎'); });
   });
   return { people: people, names: names };
 }
 
 function swcFillText_(f) {
   var by = Object.keys(f.byCohort).map(function (c) { return c + ' ' + f.byCohort[c] + '명'; }).join(' · ');
-  var list = function (a) { return a.slice(0, 8).join(', ') + (a.length > 8 ? ' 외 ' + (a.length - 8) + '명' : ''); };
   return '명단 ' + f.people + '명 — 지난 기록이 있는 분 ' + f.known + '명' + (by ? ' (' + by + ')' : '') + ' · 처음 오시는 분 ' + (f.people - f.known) + '명\n' +
     '새로 적은 칸: ◎ ' + f.cells['◎'] + ' · X ' + f.cells['X'] + ' · 과제 ' + f.cells['과제'] +
-    (f.full.length ? '\n\n16강을 이미 다 들은 분: ' + list(f.full) : '') +
-    (f.similar.length ? '\n\n이름은 같은데 뒤 4자리가 다른 분 (같은 분이면 아이디를 지난 기수와 맞춰 주세요): ' + list(f.similar) : '');
+    (f.full.length ? '\n\n16강을 이미 다 들은 분 (안 오시면 줄을 지우세요): ' + swcList_(f.full) : '') +
+    (f.similar.length ? '\n\n이름은 같은데 뒤 4자리가 다른 분 (같은 분이면 아이디를 지난 기수와 맞춰 주세요): ' + swcList_(f.similar) : '');
 }
 
 // ============================================================================
@@ -395,6 +501,8 @@ function swcCheck_(ctx, book) {
   if (wait) warns.push('조가 없는 분 ' + wait + '명 — 앱에 미배정으로 나옵니다.');
   if (noId) warns.push('조는 있는데 아이디가 빈 줄 ' + noId + '개 — 들어가지 않습니다.');
   if (odd.length) warns.push('이름 + 뒤 4자리가 아닌 아이디: ' + odd.slice(0, 8).join(', '));
+  var miss = swcMissing_(ctx, book).map(function (p) { return p.id; });
+  if (miss.length) warns.push('출석부(DB) 에는 있는데 여기에 없는 분 ' + miss.length + '명: ' + swcList_(miss) + ' — 오실 분이면 1번 메뉴를 다시 눌러 더하세요. 아니면 ' + ctx.nowId + ' 보관 탭에만 남습니다.');
   if (ctx.ss.getSheetByName('김밥') && !ctx.ss.getSheetByName('김밥(' + ctx.nowId + ')')) {
     warns.push("'김밥(" + ctx.nowId + ")' 보관 탭이 없습니다. 바꾸면 '김밥' 탭이 새 명단 · 새 일정으로 다시 계산되니 먼저 값만 남겨 보관하세요.");
   }
@@ -415,7 +523,7 @@ function swcCheckText_(c) {
 // (homeworkToAttendance 는 이름의 '수료자' 와 '3기' 로 찾는다) 다시 세어야 한다.
 function swcArchive_(ctx, book) {
   var src = arcRead_(ctx.roster), hr = src.layout.headerRowIdx, header = src.values[hr];
-  var idCol = swcCol_(header, 'id'), teamCol = swcCol_(header, 'team');
+  var idCol = swcCol_(header, 'id'), teamCol = swcCol_(header, 'team'), roleCol = swcCol_(header, 'role');
   var next = {};
   for (var p = book.headerRowIdx + 1; p < book.values.length; p++) next[pullNormalizeId_(book.values[p][book.idCol])] = 1;
 
@@ -428,9 +536,12 @@ function swcArchive_(ctx, book) {
       copy.getRange(hr + 2, c + 1, src.values.length - hr - 1, 1)
         .setValues(src.values.slice(hr + 1).map(function (row, i) { return [src.formulas[hr + 1 + i][c] || row[c]]; }));
     });
-    // '미배정' 은 이 기수 사람이 아니다. 새 명단에 옮겨진 줄만 지운다 (아래에서 위로)
+    // '미배정' 과, 조만 받고 출결이 하나도 없는 분은 다음 기수에 오실 분이다 (역할이 있으면 남긴다 — 기록 없이 섬긴 튜터).
+    // 새 명단에 옮겨진 줄만 지운다 (아래에서 위로)
     for (var r = src.values.length - 1; r > hr; r--) {
-      if (String(src.values[r][teamCol]).trim() === SWC_WAIT_TEAM && next[pullNormalizeId_(src.values[r][idCol])]) copy.deleteRows(r + 1, 1);
+      var row = src.values[r];
+      var none = !(roleCol !== -1 && String(row[roleCol]).trim()) && src.layout.dateCols.every(function (d) { return String(row[d.col]).trim() === ''; });
+      if ((none || String(row[teamCol]).trim() === SWC_WAIT_TEAM) && next[pullNormalizeId_(src.values[r][idCol])]) copy.deleteRows(r + 1, 1);
     }
     copy.setName(ctx.archiveName);
   } catch (e) {
@@ -538,9 +649,11 @@ function swcContext_() {
   if (!sessions.length) throw new Error(nowId + '의 일정이 DB 에 없습니다.');
   var archiveName = '미수료자(' + nowId + ')';
   // 주차 앞의 고정 열 (.note ~ 결혼). 바꾸는 중에 끊겼으면 출석부(DB) 가 반쯤 바뀌어 있을 수 있어 보관 탭에서 읽는다
+  // 보관 탭이 없으면 이어서 하지 않는다 — 버전 기록으로 되돌린 시트에서 보관 없이 3기를 덮지 않게
   var kept = PropertiesService.getScriptProperties().getProperty(SWC_PROP) === nextId && ss.getSheetByName(archiveName);
   var ref = arcRead_(kept || roster);
   return {
+    resuming: !!kept,
     ss: ss, roster: roster, isCopy: ss.getId() !== pullTargets_().sheetId, nowId: nowId, nextId: nextId, prepName: nextId + ' 준비', archiveName: archiveName,
     sessions: sessions, lastIso: sessions[sessions.length - 1].session_date,
     pastIds: cohorts.map(function (c) { return c.id; }).filter(function (id) { return no(id) && no(id) <= no(nowId); })
