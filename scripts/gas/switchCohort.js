@@ -9,6 +9,10 @@
 //   2. 지난 기록 넣기        지난 기수들의 기록을 강의 이름에 맞춰 준비 탭에 채운다 (◎ · X · 과제)
 //   3. 기수 바꾸기           3기를 '미수료자(3기)' 로 보관하고 출석부(DB) 를 준비 탭의 내용으로 바꾼다
 //
+// 핵심 변경 (v50):
+//   - 조 사이에 빈 줄을 하나씩 넣는다 (출석부(DB) 를 늘 그렇게 써 왔다). 1번은 조별로 모아 만들고, 정렬하면 빈 줄이 맨 아래로
+//     몰리므로 2 · 3번이 없어진 자리에 다시 넣는다 (swcGap_). 같은 조가 떨어져 있으면 넣지 않고 알려 준다.
+//
 // 핵심 변경 (v49):
 //   - 준비 탭에서 3행 강의명을 옮기면(휴강 주가 다를 때) 이미 적힌 기록도 그 강의를 따라간다. v48 은 1번에서 ◎ 를 먼저 채우므로,
 //     그 뒤에 이름만 옮기면 교리7 의 ◎ 가 교리6 자리에 남았다. 어느 강의의 기록인지는 4행 날짜 칸의 메모로 안다 (SWC_MARK).
@@ -37,7 +41,7 @@
 //   보관 탭이 다 되어 이름까지 붙은 뒤에만 출석부(DB) 를 건드린다. 중간에 끊기면(실행 6분 한도 등) 준비 탭이
 //   남아 있으므로 같은 메뉴를 다시 누르면 이어서 한다 (스크립트 속성 PLC_SWITCHING).
 
-var SWC_VERSION = 49;   // 머리말의 '핵심 변경' 과 같이 올린다
+var SWC_VERSION = 50;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 var SWC_PROP      = 'PLC_SWITCHING';   // 보관을 마치고 채우는 중인 새 기수 ('4기')
 var SWC_WAIT_TEAM = '미배정';
@@ -84,7 +88,7 @@ function plcNextPrepare() {
   ctx.ss.moveActiveSheet(ctx.roster.getIndex() + 1);
   var msg = "'" + ctx.prepName + "' 탭을 만들었습니다.\n\n" + swcPeopleText_(ctx, made.people) + '\n\n' + swcFillText_(fill) + '\n\n' +
     '1. ' + ctx.nextId + ' 에 안 오실 분은 줄을 지웁니다 (' + ctx.nowId + ' 기록은 보관 탭에 남습니다). 새로 오실 분은 맨 아래 빈 줄에 Team 과 ID 만 적습니다.\n' +
-    '2. Team 을 ' + ctx.nextId + ' 조로 고칩니다. 지금은 ' + ctx.nowId + " 조 그대로입니다. 다 고쳤으면 Team 열(I) 머리의 ▼ → '시트 정렬, A → Z' 로 같은 조를 모읍니다.\n" +
+    '2. Team 을 ' + ctx.nextId + ' 조로 고칩니다. 지금은 ' + ctx.nowId + " 조 그대로입니다. 다 고쳤으면 Team 열(I) 머리의 ▼ → '시트 정렬, A → Z' 로 같은 조를 모읍니다. 조 사이의 빈 줄은 4번을 누르면 다시 들어갑니다.\n" +
     '3. 3행 강의명과 4행 날짜를 확인합니다. 휴강 주가 다르면 강의명만 옮겨 적으세요 — 채워진 ◎ 는 4번을 누르면 따라 옮겨집니다. 주차 수가 다르면 열을 넣거나 지웁니다.\n' +
     '4. 다 되면 PLC → 기수 전환 → 지난 기록 넣기.\n\n' +
     ctx.nowId + '가 끝날 때까지 언제든 고쳐도 됩니다. 앱에는 보이지 않습니다.';
@@ -199,10 +203,15 @@ function swcMakePrep_(ctx, firstDate) {
   var tpl = swcTemplates_(src, hr + 1, from, idCol);
 
   var who = swcPeople_(ctx, src), people = who.move;
-  var n = Math.min(SWC_MAX_ROWS, Math.max(SWC_PREP_ROWS, people.length + 40));
-  if (people.length > n) throw new Error("명단이 '김밥' 탭이 받는 " + SWC_MAX_ROWS + '줄보다 깁니다.');
+  var list = [];                                                   // 조별로 모으고 사이에 빈 줄 하나
+  swcByTeam_(people).forEach(function (p) {
+    if (list.length && list[list.length - 1].team !== p.team) list.push(null);
+    list.push(p);
+  });
+  var n = Math.min(SWC_MAX_ROWS, Math.max(SWC_PREP_ROWS, list.length + 40));
+  if (list.length > n) throw new Error("명단이 '김밥' 탭이 받는 " + SWC_MAX_ROWS + '줄보다 깁니다.');
   var rows = [];
-  for (var i = 0; i < n; i++) rows.push(swcRow_(people[i], tpl, idCol, from, width));
+  for (var i = 0; i < n; i++) rows.push(swcRow_(list[i], tpl, idCol, from, width));
 
   // 나눔이 둘 이상이면 이름을 다르게. 같으면 김밥에서 '그 주만' 신청을 가릴 수 없다
   var labels = L.dateCols.map(function (d) { return swcSquash_(d.label); }), k = 0;
@@ -328,10 +337,53 @@ function swcOfferMissing_(ui, title, ctx, prep) {
     if (String(book.values[r][book.idCol]).trim() || String(book.values[r][book.teamCol]).trim()) last = r;
   }
   swcFitRows_(prep, Math.max(book.values.length, last + 2 + miss.length));
-  var rows = miss.map(function (p) { return swcRow_(p, tpl, book.idCol, book.from, book.to + 3); });
+  var rows = swcByTeam_(miss).map(function (p) { return swcRow_(p, tpl, book.idCol, book.from, book.to + 3); });
   swcFormulas_(rows, tpl, last + 2, book.from, book.to, book.idCol, book.headerRowIdx);
   prep.getRange(last + 2, 1, rows.length, book.to + 3).setValues(rows);
   return miss.length + "명을 '" + ctx.prepName + "' 맨 아래에 더했습니다. 같은 조끼리 붙여 두세요.\n\n" + swcFillText_(swcFill_(ctx, prep));
+}
+
+// 같은 조끼리 모은다. 조의 순서는 처음 나온 순서, 조 안은 있던 순서 그대로
+function swcByTeam_(people) {
+  var teams = people.map(function (p) { return p.team; });
+  return teams.filter(function (t, i) { return teams.indexOf(t) === i; })
+    .reduce(function (out, t) { return out.concat(people.filter(function (p) { return p.team === t; })); }, []);
+}
+
+// 조가 바뀌는 곳에 빈 줄이 없으면 하나 넣는다. 줄을 옮기지는 않는다. 같은 조가 떨어져 있으면 사이마다 빈 줄이 생기므로
+// 넣지 않는다 — swcCheck_ 가 어느 조인지 알려 준다. 넣은 줄 수를 돌려준다.
+function swcGap_(ctx, prep) {
+  var book = swcRead_(prep, ctx.fixed), runs = swcRuns_(book);
+  var at = swcSplit_(runs).length ? [] : runs.filter(function (x) { return x.touch; }).map(function (x) { return x.row; });
+  if (!at.length) return 0;
+  var hr = book.headerRowIdx, width = book.to + 3, tpl = swcTemplates_(book, hr + 1, book.from, book.idCol);
+  at.slice().reverse().forEach(function (r) { prep.insertRowsBefore(r, 1); });   // 아래에서 위로 — 위쪽 줄 번호가 안 밀린다
+  at.forEach(function (r, i) {
+    var line = prep.getRange(r + i, 1, 1, width), row = [swcRow_(null, tpl, book.idCol, book.from, width)];
+    swcFormulas_(row, tpl, r + i, book.from, book.to, book.idCol, hr);
+    prep.getRange(hr + 2, 1, 1, width).copyTo(line, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
+    line.setValues(row);
+  });
+  return at.length;
+}
+
+// 위에서부터 같은 조가 이어지는 토막들. touch = 윗줄이 바로 다른 조다 (빈 줄이 없다)
+function swcRuns_(book) {
+  var runs = [], blank = true;
+  for (var r = book.headerRowIdx + 1; r < book.values.length; r++) {
+    var team = String(book.values[r][book.teamCol] || '').trim();
+    if (!team && !pullNormalizeId_(book.values[r][book.idCol])) { blank = true; continue; }
+    team = team || SWC_WAIT_TEAM;
+    if (!runs.length || runs[runs.length - 1].team !== team) runs.push({ team: team, row: r + 1, touch: !blank });
+    blank = false;
+  }
+  return runs;
+}
+
+// 두 군데 넘게 떨어져 있는 조
+function swcSplit_(runs) {
+  var names = runs.map(function (x) { return x.team; });
+  return names.filter(function (t, i) { return names.indexOf(t) === i && names.lastIndexOf(t) !== i; });
 }
 
 function swcLayDates_(sheet, book, firstDate) {
@@ -372,10 +424,10 @@ function swcHead_(sheet, hr, from, labels, keys) {
 // 준비 탭의 O 는 ◎ 로 고친다. 아직 하지 않은 수업에 출석이 있을 수 없다.
 // 3행 강의명을 옮겼으면 적혀 있던 것부터 그 강의의 새 자리로 옮긴다 (손으로 적은 것도 같이).
 function swcFill_(ctx, prep) {
-  var past = swcPast_(ctx);
+  var past = swcPast_(ctx), gaps = swcGap_(ctx, prep);
   var book = swcRead_(prep, ctx.fixed), labels = book.weeks.map(function (w) { return w.label; });
   var rank = { '': 0, 'X': 1, '과제': 2, '◎': 3 };
-  var out = { people: 0, known: 0, cells: { '◎': 0, 'X': 0, '과제': 0 }, byCohort: {}, similar: [], full: [], moved: [], unclear: false };
+  var out = { people: 0, known: 0, cells: { '◎': 0, 'X': 0, '과제': 0 }, byCohort: {}, similar: [], full: [], moved: [], unclear: false, gaps: gaps };
   out.unclear = SWC_LECTURES.some(function (l) { return labels.indexOf(l) === -1 || labels.indexOf(l) !== labels.lastIndexOf(l); });
   var head = prep.getRange(book.headerRowIdx + 1, book.from + 1, 1, labels.length);
   var was = head.getNotes()[0].map(function (n) { return String(n).indexOf(SWC_MARK) === 0 ? swcSquash_(String(n).slice(SWC_MARK.length).split('\n')[0]) : ''; });
@@ -465,9 +517,10 @@ function swcPast_(ctx) {
 
 function swcFillText_(f) {
   var by = Object.keys(f.byCohort).map(function (c) { return c + ' ' + f.byCohort[c] + '명'; }).join(' · ');
-  if (f.unclear) return '명단 ' + f.people + '명. 지난 기록은 아직 넣지 않았습니다 — 3행 강의명을 먼저 고친 뒤 다시 누르세요.';
+  var gap = f.gaps ? '\n조 사이에 빈 줄 ' + f.gaps + '개를 넣었습니다.' : '';
+  if (f.unclear) return '명단 ' + f.people + '명. 지난 기록은 아직 넣지 않았습니다 — 3행 강의명을 먼저 고친 뒤 다시 누르세요.' + gap;
   return '명단 ' + f.people + '명 — 지난 기록이 있는 분 ' + f.known + '명' + (by ? ' (' + by + ')' : '') + ' · 처음 오시는 분 ' + (f.people - f.known) + '명\n' +
-    '새로 적은 칸: ◎ ' + f.cells['◎'] + ' · X ' + f.cells['X'] + ' · 과제 ' + f.cells['과제'] +
+    '새로 적은 칸: ◎ ' + f.cells['◎'] + ' · X ' + f.cells['X'] + ' · 과제 ' + f.cells['과제'] + gap +
     (f.moved.length ? '\n강의명이 옮겨져 적혀 있던 기록도 같이 옮겼습니다: ' + f.moved.join(' · ') : '') +
     (f.full.length ? '\n\n16강을 이미 다 들은 분 (안 오시면 줄을 지우세요): ' + swcList_(f.full) : '') +
     (f.similar.length ? '\n\n이름은 같은데 뒤 4자리가 다른 분 (같은 분이면 아이디를 지난 기수와 맞춰 주세요): ' + swcList_(f.similar) : '');
@@ -520,6 +573,8 @@ function swcCheck_(ctx, book) {
   if (dup.length) errors.push('같은 아이디가 두 줄입니다: ' + dup.join(', '));
   if (people > SWC_MAX_ROWS) errors.push("명단이 '김밥' 탭이 받는 " + SWC_MAX_ROWS + '줄보다 깁니다.');
   if (wait) warns.push('조가 없는 분 ' + wait + '명 — 앱에 미배정으로 나옵니다.');
+  var split = swcSplit_(swcRuns_(book));
+  if (split.length) warns.push('같은 조가 떨어져 있어 조 사이에 빈 줄을 넣지 않았습니다: ' + split.join(' · ') + " — Team 열(I) 머리의 ▼ → '시트 정렬, A → Z' 로 모은 뒤 지난 기록 넣기 를 다시 누르세요. 그대로 두어도 앱에는 문제없습니다.");
   if (noId) warns.push('조는 있는데 아이디가 빈 줄 ' + noId + '개 — 들어가지 않습니다.');
   if (odd.length) warns.push('이름 + 뒤 4자리가 아닌 아이디: ' + odd.slice(0, 8).join(', '));
   var miss = swcMissing_(ctx, book).map(function (p) { return p.id; });
