@@ -11,7 +11,7 @@ GAS 재배포 · 앱 배포 · 시크릿 변경은 필요 없습니다.
 
 | | 하는 일 | 어디서 | 언제 |
 |---|---|---|---|
-| 0 | 스크립트 붙여넣기 (한 번만) | 시트 → Apps Script | 지금 |
+| 0 | 스크립트 붙여넣기 (✅ 끝) · 사본에서 한 번 연습 | 시트 | 지금 |
 | 1 | `4기 준비` 탭에 명단 · 일정 짜기 | PLC → 기수 전환 1 · 2 | 언제든. 3기에 영향이 없습니다 |
 | 2 | 기수 바꾸기 | PLC → 기수 전환 3 | 3기 마지막 수업이 지난 뒤 |
 | 3 | DB 에 4기 만들기 | GitHub Actions | 2번 바로 다음 |
@@ -22,14 +22,14 @@ GAS 재배포 · 앱 배포 · 시크릿 변경은 필요 없습니다.
 
 ---
 
-## 0. 스크립트 붙여넣기 (한 번만)
+## 0. 스크립트 붙여넣기 (한 번만) — ✅ 2026-12-29 끝
 
 출석부 시트 → 확장 프로그램 → Apps Script (메뉴가 있는 **시트에 붙은** 프로젝트. 웹앱 프로젝트가 아닙니다)
 
-- [ ] 새 파일 **`switchCohort`** ← 저장소의 `scripts/gas/switchCohort.js`
-- [ ] **`dbPull`** 내용 바꾸기 ← `scripts/gas/pullAttendance.js` (파일 이름이 다릅니다. 새로 만들지 않습니다)
-- [ ] **`checkHomeworkIds`** 내용 바꾸기 ← `scripts/gas/checkHomeworkIds.js`
-- [ ] 저장 → 시트 새로고침 → **PLC → 연결 점검** 첫 줄이
+- [x] 새 파일 **`switchCohort`** ← 저장소의 `scripts/gas/switchCohort.js`
+- [x] **`dbPull`** 내용 바꾸기 ← `scripts/gas/pullAttendance.js` (파일 이름이 다릅니다. 새로 만들지 않습니다)
+- [x] **`checkHomeworkIds`** 내용 바꾸기 ← `scripts/gas/checkHomeworkIds.js`
+- [x] 저장 → 시트 새로고침 → **PLC → 연결 점검** 첫 줄이
       `pullAttendance v47 · homeworkToAttendance v39 · checkHomeworkIds v37 · archiveAttendance v43 · switchCohort v47 ✅`
 
 ### 사본에서 연습하기 (처음 한 번)
