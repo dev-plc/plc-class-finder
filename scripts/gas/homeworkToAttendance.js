@@ -10,13 +10,18 @@
 // ⚠️ 이 파일을 고쳐도 웹앱 재배포는 필요 없다. 트리거가 저장된 코드를 그대로 부른다.
 //    (재배포가 필요한 것은 doGet/doPost 뿐이다)
 //
-// 핵심 변경 (v40):
-//   - **앞 기수에 이미 수료하고 다시 듣는 분은 이번 기수에 낸 과제만 반영한다** (2026-12-30 사용자).
-//     과제 탭은 기수를 넘어 쌓이므로, 안 가르면 4기에 결석(X)한 주차가 3기에 낸 과제로 '과제' 가 된다.
-//     이어 듣는 분(수료 전)은 지금처럼 지난 기수 과제도 반영한다 — 그 과제로 메운 주차를 들고 넘어온다.
-//       지난 기수 제출   첫 수업 7일 전보다 먼저 냈거나, 날짜 칸에 '3기' 처럼 앞 기수가 적힌 것 (htaIsPastWork_)
-//       이미 수료        앞 기수의 '수료자' · '미수료자' 탭에서 '수료' 칸이 O (htaDoneBefore_)
+// 핵심 변경 (v41):
+//   - **마지막으로 수료한 기수까지 낸 과제만 뺀다** (2026-12-30 사용자). v40 은 수료한 적이 있으면 지난 기수 과제를
+//     전부 뺐다. 그러면 3기에 수료하고 4기에 다시 듣다가 미수료로 5기에 넘어온 분은 4기 과제까지 빠진다 —
+//     수료할 때까지는 몇 기수에 걸쳐도 한 과정이다 (htaSkipDone_ · htaCourseFrom_).
+//   - 직전 기수 탭에 적는 늦은 과제도 같은 규칙으로 가른다.
 //     DB 판정도 같은 규칙이다 (supabase/views.sql 의 v_creditable_homework).
+//
+// 핵심 변경 (v40):
+//   - 이미 수료한 과정의 과제로 이번 기수의 결석을 바꾸지 않는다. 과제 탭은 기수를 넘어 쌓이므로, 안 가르면
+//     4기에 결석(X)한 주차가 3기에 낸 과제로 '과제' 가 된다. 이어 듣는 분(수료 전)은 지난 기수 과제도 반영한다.
+//       지난 기수 제출   첫 수업 7일 전보다 먼저 냈거나, 날짜 칸에 '3기' 처럼 앞 기수가 적힌 것 (htaIsPastWork_)
+//       수료             앞 기수의 '수료자' · '미수료자' 탭에서 '수료' 칸이 O (htaDoneIn_)
 //
 // 핵심 변경 (v39):
 //   - **직전 기수의 수료자 탭까지는 늦은 과제를 받는다** (2026-12-26 사용자 결정: '4기 뒤에도 받기').
@@ -90,7 +95,7 @@
 //   틀린 쪽으로 쓰면 아무 오류 없이 엉뚱한 사람의 칸이 바뀐다.
 //   열을 하나 끼워 넣는 것만으로 그렇게 된다. 그래서 찾아서 쓴다.
 
-var HTA_VERSION = 40;   // 머리말의 '핵심 변경' 과 같이 올린다
+var HTA_VERSION = 41;   // 머리말의 '핵심 변경' 과 같이 올린다
                         // ⚠️ 올리면 dbPull.js 의 PLC_SHEET_EXPECTED 도 같이 올린다
 
 var HTA_STATUS_MAKEUP    = '과제';
@@ -422,7 +427,7 @@ function htaRostersFor_(rosters, hwId) {
   return now.length ? now : prev;
 }
 
-// ── 지난 기수에 낸 과제인가 · 이미 수료한 분인가 (v40) ─────────────────────
+// ── 지난 기수에 낸 과제인가 · 이미 수료한 과정의 과제인가 (v40 · v41) ─────────
 
 /**
  * 이번 기수 과제로 치기 시작하는 날 ('2026-12-27' = 첫 수업 7일 전). 모르면 ''.
@@ -474,11 +479,11 @@ function htaIsPastWork_(when, from, nowNo) {
 }
 
 /**
- * 앞 기수에 이미 수료한 분들 { 아이디: true }.
- * 앞 기수의 '수료자(N기)' · '미수료자(N기)' 탭에서 '수료' 칸이 O 인 사람. 지난 기수 과제로 칸을
- * 바꾸려는 때에만 부른다 (폼 제출마다 탭을 더 읽지 않게). 한 번 읽으면 loaded 에 남겨 둔다.
+ * 앞 기수들에 수료한 분들 { 아이디: [수료한 기수 번호] }.
+ * '수료자(N기)' · '미수료자(N기)' 탭에서 '수료' 칸이 O 인 사람. 지난 기수 과제로 칸을 바꾸려는
+ * 때에만 부른다 (폼 제출마다 탭을 더 읽지 않게). 한 번 읽으면 loaded 에 남겨 둔다.
  */
-function htaDoneBefore_(loaded) {
+function htaDoneIn_(loaded) {
   if (loaded.done) return loaded.done;
   var done = loaded.done = {};
   loaded.past.forEach(function (t) {
@@ -493,15 +498,41 @@ function htaDoneBefore_(loaded) {
     var marks = t.sheet.getRange(first, doneCol + 1, n, 1).getValues();
     for (var i = 0; i < n; i++) {
       var id = normalizeString(ids[i][0]);
-      if (id && String(marks[i][0]).trim().toUpperCase() === 'O') done[id] = true;
+      if (id && String(marks[i][0]).trim().toUpperCase() === 'O') (done[id] = done[id] || []).push(t.no);
     }
   });
   return done;
 }
 
-/** 이 제출로 지금 기수의 칸을 바꾸면 안 되는가 — 이미 수료하고 다시 듣는 분이 지난 기수에 낸 것 */
-function htaSkipRetaker_(loaded, roster, hwId, when) {
-  return !roster.isPrev && htaIsPastWork_(when, loaded.from, loaded.nowNo) && !!htaDoneBefore_(loaded)[hwId];
+/**
+ * doneNo 기에 수료한 분의 새 과정이 시작된 때 → { from: 날짜, no: 기수 }. 이보다 앞에 낸 것은 끝난 과정의 과제다.
+ * 다음 기수(doneNo + 1)의 첫 수업 7일 전이다. 지난 기수 탭의 머리글에는 연도가 없어, 지금 기수에서 한 기수씩
+ * 거슬러 가며 '그다음 기수보다 앞서는 가장 가까운 해' 로 정한다. 탭이 없으면 읽을 수 있는 데까지만 연다 —
+ * 짐작해서 인정하지 않는다 (판정은 DB 가 하므로 시트의 X 가 남을 뿐이다).
+ */
+function htaCourseFrom_(loaded, doneNo) {
+  var out = { from: loaded.from, no: loaded.nowNo };
+  while (out.no - 1 > doneNo) {
+    var tab = null;
+    for (var i = 0; i < loaded.past.length && !tab; i++) if (loaded.past[i].no === out.no - 1) tab = loaded.past[i];
+    var first = tab ? htaDateKeys_(tab.peek, tab.layout, '')[0] : null;
+    if (!first || !out.from) break;
+    var md = first.md.split('/'), y = parseInt(out.from.slice(0, 4), 10);
+    var iso = htaIso_(new Date(y, md[0] - 1, md[1] - HTA_EARLY_DAYS));
+    if (iso >= out.from) iso = htaIso_(new Date(y - 1, md[0] - 1, md[1] - HTA_EARLY_DAYS));
+    out = { from: iso, no: out.no - 1 };
+  }
+  return out;
+}
+
+/** 이 제출로 이 탭의 칸을 바꾸면 안 되는가 — 이미 수료한 과정에서 낸 것 (수료한 뒤에 낸 것은 몇 기수 전이라도 센다) */
+function htaSkipDone_(loaded, roster, hwId, when) {
+  if (!htaIsPastWork_(when, loaded.from, loaded.nowNo)) return false;
+  var rosterNo = loaded.nowNo - (roster.isPrev ? 1 : 0), last = 0;
+  (htaDoneIn_(loaded)[hwId] || []).forEach(function (no) { if (no < rosterNo) last = Math.max(last, no); });
+  if (!last) return false;
+  var course = htaCourseFrom_(loaded, last);
+  return htaIsPastWork_(when, course.from, course.no);
 }
 
 function htaMakeRoster_(sheet, data, layout, isPrev) {
@@ -522,7 +553,7 @@ function htaMakeRoster_(sheet, data, layout, isPrev) {
  *   skipped  — 구조('id' 행 · 강의명 행)를 못 읽어 건너뛴 탭
  *   oldTabs  — 지난 기수라 건너뛴 탭 ('수료자(2기) (날짜 0/19 겹침)')
  *   warns    — 사람이 고쳐야 할 것 (새 수료자 탭을 복사해 만들고 날짜를 안 고친 것)
- *   from · nowNo · past — 이번 기수 과제로 치는 첫날 · 지금 기수 번호 · 앞 기수 탭들 (htaSkipRetaker_ 가 쓴다)
+ *   from · nowNo · past — 이번 기수 과제로 치는 첫날 · 지금 기수 번호 · 앞 기수 탭들 (htaSkipDone_ 이 쓴다)
  * 출석부(DB) 를 못 읽으면 기수를 가릴 수 없으므로 수료자 탭도 전부 건너뛴다 — 짐작해서 고치지 않는다.
  */
 function htaLoadRosters_(ss) {
@@ -679,8 +710,8 @@ function processAttendance(sheet, row) {
     matchedAny = true;
     var cell = roster.sheet.getRange(targetRow, targetCol);
     if (!htaShouldReplace_(cell.getValue())) continue;
-    if (htaSkipRetaker_(loaded, roster, hwId, cols.time === -1 ? '' : rowVals[cols.time])) {
-      Logger.log('이미 수료하고 다시 듣는 분이 지난 기수에 낸 과제라 반영하지 않음: ' + lecKey);
+    if (htaSkipDone_(loaded, roster, hwId, cols.time === -1 ? '' : rowVals[cols.time])) {
+      Logger.log('이미 수료한 과정에서 낸 과제라 반영하지 않음: ' + lecKey);
       continue;
     }
     cell.setValue(HTA_STATUS_MAKEUP);
@@ -757,7 +788,7 @@ function htaApply_(apply) {
       var current = String(roster.data[targetRow - 1][targetCol - 1]).trim();
       // 한 번 센 칸으로 치기 전에 가른다 — 같은 주차를 이번 기수에 다시 냈으면 그 줄이 반영돼야 한다
       if (htaShouldReplace_(current) &&
-          htaSkipRetaker_(loaded, roster, hwId, cols.time === -1 ? '' : submitData[r][cols.time])) { retaken++; continue; }
+          htaSkipDone_(loaded, roster, hwId, cols.time === -1 ? '' : submitData[r][cols.time])) { retaken++; continue; }
 
       // 같은 사람이 같은 주차에 여러 번 낸 경우 한 번만 센다 (탭마다 따로)
       var cellKey = roster.name + ':' + targetRow + ':' + targetCol;
@@ -793,8 +824,7 @@ function htaApply_(apply) {
   msg += '\n\n◎ 는 건드리지 않습니다 (지난 기수 이수 표시).';
 
   if (retaken) {
-    msg += '\n\n이미 수료하고 다시 듣는 분이 지난 기수에 낸 과제 ' + retaken + '건은 반영하지 않았습니다 (' +
-           loaded.from + ' 부터 낸 것만).';
+    msg += '\n\n이미 수료한 과정에서 낸 과제 ' + retaken + '건은 반영하지 않았습니다 (수료한 뒤에 낸 것만 셉니다).';
   }
 
   if (loaded.warns.length) {

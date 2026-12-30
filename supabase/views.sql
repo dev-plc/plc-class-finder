@@ -79,36 +79,43 @@ returns boolean language sql immutable as $$
 $$;
 
 -- ===================================================================
--- 0. 다시 듣는 분 · 보충으로 셀 수 있는 제출 (2026-12-30)
+-- 0. 이미 수료한 분 · 보충으로 셀 수 있는 제출 (2026-12-30)
 --
 -- 과제는 기수를 넘어 센다. 사람은 기수마다 다른 uuid 를 받으므로 member_id 로 맺으면
 -- 지난 기수에 낸 것이 통째로 빠진다. 그래서 이름 + 전화(뒷자리)로 찾는다.
---   이어 듣는 분  지난 기수에 낸 과제도 센다 — 그 과제로 메운 주차('과제')를 들고 넘어온다
---   다시 듣는 분  앞 기수에 이미 수료했다. 처음부터 새로 듣는 것이므로 이번 기수에 낸 것만 센다.
---                안 가르면 이번에 결석해도 지난 기수 과제로 인정된다
--- 날짜만으로 모두를 가르면 이어 듣는 분의 인정이 사라진다 (4기를 시작할 때 네 분).
+--
+-- 기준은 하나다 — **마지막으로 수료한 기수보다 뒤에 낸 것만 센다.** 수료하면 한 과정이 끝나고,
+-- 수료할 때까지는 몇 기수에 걸쳐도 한 과정이다 (2026-12-30 사용자).
+--   수료한 적 없음                       지난 기수에 낸 것도 전부 센다
+--   3기 수료 → 4기 다시 듣기             4기에 낸 것만
+--   3기 수료 → 4기 미수료 → 5기로 이어짐   4기 · 5기에 낸 것 (3기 것만 뺀다)
+-- 안 가르면 이번에 결석해도 이미 끝난 과정의 과제로 인정되고, 날짜만으로 모두를 가르면
+-- 이어 듣는 분의 인정이 사라진다.
 --
 -- 어느 기수에 낸 것인지는 homework_submissions.cohort_id 다. 동기화가 제출일로 정한다
 -- (첫 수업 7일 전부터 그 기수). 여기서 날짜를 다시 계산하지 않는다.
 --
 -- 아래 세 뷰(v_attendance_summary · v_homework_required · v_makeup_detail)가 v_creditable_homework
 -- 하나를 쓴다. 짝짓기를 뷰마다 적던 때 하나를 빠뜨려 서로 다른 답을 낸 적이 있다.
--- 시트 쪽 같은 규칙: gas/homeworkToAttendance.js 의 htaIsPastWork_ · htaDoneBefore_
+-- 시트 쪽 같은 규칙: gas/homeworkToAttendance.js 의 htaSkipDone_
 -- ===================================================================
+
+-- 앞 기수에 수료한 적이 있는 분과, 마지막으로 수료한 기수
 create or replace view v_retakers as
-select m.id as member_id, m.cohort_id
+select distinct on (m.id)
+  m.id          as member_id,
+  m.cohort_id,
+  pc.id         as done_cohort,
+  pc.started_at as done_started_at
 from members m
 join cohorts c on c.id = m.cohort_id
-where exists (
-  select 1
-  from members pm
-  join cohorts pc on pc.id = pm.cohort_id and pc.started_at < c.started_at
-  left join cohort_results r on r.cohort_id = pm.cohort_id and r.member_id = pm.id
-  where pm.name = m.name and pm.phone = m.phone
-    -- 기수 결과를 기록했으면 그것이 답이고, 아직이면 시트의 '수료' 칸을 본다
-    and case when r.outcome is not null then r.outcome = '수료'
-             else upper(btrim(coalesce(pm.completion, ''))) = 'O' end
-);
+join members pm on pm.name = m.name and pm.phone = m.phone
+join cohorts pc on pc.id = pm.cohort_id and pc.started_at < c.started_at
+left join cohort_results r on r.cohort_id = pm.cohort_id and r.member_id = pm.id
+-- 기수 결과를 기록했으면 그것이 답이고, 아직이면 시트의 '수료' 칸을 본다
+where case when r.outcome is not null then r.outcome = '수료'
+           else upper(btrim(coalesce(pm.completion, ''))) = 'O' end
+order by m.id, pc.started_at desc;
 
 create or replace view v_creditable_homework as
 select
@@ -119,12 +126,12 @@ select
   h.submitted_at,
   h.cohort_id    as submitted_cohort
 from members m
-join cohorts c on c.id = m.cohort_id
 join members hm on hm.name = m.name and hm.phone = m.phone
 join homework_submissions h on h.member_id = hm.id and is_makeup_type(h.type)
 join cohorts hc on hc.id = h.cohort_id
-where hc.started_at >= c.started_at
-   or m.id not in (select member_id from v_retakers);
+left join v_retakers d on d.member_id = m.id
+where d.member_id is null
+   or hc.started_at > d.done_started_at;
 
 -- ===================================================================
 -- 1. 인원별 출석 집계
@@ -295,7 +302,7 @@ group by team, cohort_id;
 -- GRANT
 -- ===================================================================
 grant select on v_attendance_summary to anon, authenticated, service_role;
--- v_retakers 는 화면이 읽는다 (지난 기수 과제를 이번 주차에 붙이지 않으려고). 누가 수료했는지는 이미
+-- v_retakers 는 화면이 읽는다 (이미 끝난 과정의 과제를 띄우지 않으려고). 누가 수료했는지는 이미
 -- v_cohort_results 로 공개돼 있고, 여기 있는 것은 uuid 뿐이다.
 -- v_creditable_homework 는 뷰끼리만 쓴다. Supabase 가 새 뷰에 주는 기본 권한을 거둔다.
 grant select on v_retakers to anon, authenticated, service_role;

@@ -1208,6 +1208,7 @@ body.dark-mode .att-locked.s-h    { background: #3a2c12; color: #fcd34d; }
 
 /* 체크 칸 — 손으로 O/X 하나 쓸 만큼만 */
 .pr-table .pr-c-mark { width: 34px; }
+.pr-past { font-size: 8px; color: #475467; }   /* '✓3기' — 지난 기수에 낸 과제. 34px 칸에 한 줄로 들어간다 */
 .pr-table .pr-c-wide { width: 64px; }   /* '김밥신청' — 글자도 길고 손으로 쓸 자리도 필요하다 */
 .pr-table .pr-c-memo { width: auto; }
 /* 김밥신청 칸은 명암으로 세로 한 줄을 띄운다.

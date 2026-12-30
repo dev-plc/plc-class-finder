@@ -859,7 +859,7 @@ if (kimbapExtraLabels.size) {
 //
 // 과제 탭은 폼 응답이 계속 쌓이는 곳이라 지난 기수 응답이 남아 있기 쉽다.
 // 이어 듣는 사람은 ID(이름+전화)가 같아 지난 기수 응답도 그대로 붙는다. 버리지 않고
-// **어느 기수에 낸 것인지** 를 cohort_id 에 적는다. 이미 수료하고 다시 듣는 분은 이번 기수에
+// **어느 기수에 낸 것인지** 를 cohort_id 에 적는다. 마지막으로 수료한 뒤에
 // 낸 것만 세므로(views.sql 의 v_creditable_homework) 이 값이 판정을 정한다.
 const cohortStart = sessions[0]?.session_date || null;
 

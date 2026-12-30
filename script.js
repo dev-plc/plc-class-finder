@@ -1,5 +1,5 @@
 // 데이터 계층 (Phase A: GAS, Phase C: Supabase 예정)
-import { adminSignIn } from './scripts/admin-auth.js?v=154';
+import { adminSignIn } from './scripts/admin-auth.js?v=155';
 import {
     ensureLoaded,
     refresh,
@@ -12,7 +12,6 @@ import {
     isAnnouncementRoomName,
     getKimbapDetail,
     getHomeworkList,
-    getWeekHomework,
     getMakeupDetail,
     splitLinks,
     getCompletionOutlook,
@@ -33,21 +32,22 @@ import {
     getHostTeams,
     hasKimbap,
     MODULE_VERSION,
-} from './scripts/members-data.js?v=154';
-import { registerServiceWorker } from './scripts/sw-update.js?v=154';
-import { createOnsiteGuests } from './scripts/onsite.js?v=154';
-import { createKimbapTutor } from './scripts/kimbap.js?v=154';
+} from './scripts/members-data.js?v=155';
+import { registerServiceWorker } from './scripts/sw-update.js?v=155';
+import { createOnsiteGuests } from './scripts/onsite.js?v=155';
+import { createKimbapTutor } from './scripts/kimbap.js?v=155';
 // 조별 전체 출석표. 관리자 화면과 같은 코드를 쓴다 —
 // 한때 admin.js 가 세션명 정규화를 자기 이름으로 한 벌 더 갖고 있었다.
 import {
     normalizeSessionKey,
     homeworkForSession,
     homeworkCountText,
+    isMakeupType,
     pastCohortOf,
     classifyStatus,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=154';
+} from './scripts/attendance-matrix.js?v=155';
 
 // 어느 버전이 돌고 있는지 한눈에. 캐시가 옛 파일을 내주면 여기서 바로 드러난다.
 // 손으로 적지 않는다 — v62 에 멈춰 있는 걸 v72 에서야 발견했다.
@@ -397,11 +397,6 @@ function displayResult(member) {
 // 과제를 내려던 사람이 문의 폼으로 갔다.
 const HOMEWORK_FORM_URL = 'https://forms.gle/2FpEX6gYhF9Xcd5w8';
 
-// 과제 유형이 보충 인정 대상인가. views.sql 의 is_makeup_type() · 시트 htaIsMakeup_ 과 같은 규칙.
-// 여기서는 판정하지 않는다 — 낼 주차는 DB(v_homework_required)가 정한다. 이 함수는
-// 그 주에 **무엇을 냈길래 아직 남았는지** 를 말해 주는 데만 쓴다.
-const isMakeupType = (t) => String(t || '').includes('과제+소감문');
-
 const HW_TERM = '<span class="hw-nobr">과제+소감문</span>';
 
 // 시트(구글 폼)에서 온 글자를 화면에 그대로 넣을 때.
@@ -524,7 +519,7 @@ function renderMyStatus(member) {
     `;
     if (pending.length > 0) {
         const memberId = member.id || (String(member.name || '') + String(member.phone || ''));
-        const homeworkList = getWeekHomework(memberId);
+        const homeworkList = getHomeworkList(memberId);
         const sessions = getSessions();
         // 최근 4회만 펴 두고 나머지는 접는다 (최근 것이 먼저 눈에 들어와야 한다).
         makeExpandable(el.querySelector('.hw-todo-list'), pending,
@@ -671,8 +666,7 @@ function renderStatusDetail(member) {
 
     const memberId = member.id || (String(member.name || '') + String(member.phone || ''));
     const kimbapDetail = getKimbapDetail(memberId);
-    const homeworkList = getHomeworkList(memberId);   // 아래 '제출 내역' 목록
-    const weekHomework = getWeekHomework(memberId);   // 출결 칸의 📝
+    const homeworkList = getHomeworkList(memberId);
 
     // 세션 목록은 DB(sessions 테이블)에서 온다.
     // label_norm·is_class 가 이미 정해져 있어 추론이 필요 없다.
@@ -713,7 +707,7 @@ function renderStatusDetail(member) {
                 else if (s.cls === 'absent' || s.cls === 'empty') classAbsent++;
             }
 
-            const hw = sessionName ? homeworkForSession(weekHomework, sessionName) : [];
+            const hw = sessionName ? homeworkForSession(homeworkList, sessionName) : [];
             if (kimbapApplied) kimbapAppliedCount++;
             if (hw.length) homeworkSubmittedCount++;
 
@@ -1448,7 +1442,7 @@ function initEventListeners() {
                 // ?x=1 처럼 고정값을 쓰면 안 된다 — 그 주소도 곧 캐시된다.
                 // 배포마다 숫자가 바뀌어야 매번 새 주소가 된다.
                 // (아래 ?v= 는 버전 올릴 때 나머지와 함께 자동으로 바뀐다)
-                window.location.href = 'admin.html?v=154';
+                window.location.href = 'admin.html?v=155';
             } else if (errorElement) {
                 errorElement.style.display = 'block';
                 errorElement.textContent = message;

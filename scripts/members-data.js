@@ -11,9 +11,9 @@
 // 읽기만 Supabase 에서 바로 한다 (빠르다). 쓰기는 반드시 GAS 를 거친다 —
 // 앱이 DB 를 직접 쓰면 시트와 두 곳에서 쓰는 꼴이 되어 반드시 어긋난다.
 
-import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=154';
+import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=155';
 
-export const MODULE_VERSION = 'members-data v65';
+export const MODULE_VERSION = 'members-data v66';
 
 // 보충 인정 한도. supabase/views.sql 의 makeup_limit() 과 같은 값이어야 한다.
 export const MAKEUP_LIMIT = 3;
@@ -61,7 +61,7 @@ const state = {
   sessions: [],      // [{session_date, label, label_norm, is_class, session_no}]
   locationMap: {},
   teamLinks: {},
-  homework: {},      // { id: [{session, type, url, submittedAt, cohort, counts}, ...] }
+  homework: {},      // { id: [{session, type, url, submittedAt, cohort}, ...] }
   kimbap: {},        // { id: { '교리1': {applied, date}, ... } }
   progress: {},      // { uuid: {credited, required, remaining_needed, ...} }
   needHomework: {},  // { uuid: [{session_label, session_date}, ...] }
@@ -279,8 +279,8 @@ async function fetchFromServer(cohortId) {
       sbSelectAll(`onsite_visits?select=member_id,session_date,host_team,planned,attended&cohort_id=eq.${enc}` +
                   `&order=member_id,session_date`).catch(() => null),
       fetchSignup(cohortId).catch(() => null),
-      // 앞 기수에 수료하고 다시 듣는 분. 못 받으면 아무도 없는 것으로 본다 — 표시만 달라지고 판정은 DB 가 한다
-      sbSelectAll(`v_retakers?select=member_id&cohort_id=eq.${enc}&order=member_id`).catch(() => []),
+      // 앞 기수에 수료한 적이 있는 분과 그 기수. 못 받으면 아무도 없는 것으로 본다 — 표시만 달라지고 판정은 DB 가 한다
+      sbSelectAll(`v_retakers?select=member_id,done_cohort&cohort_id=eq.${enc}&order=member_id`).catch(() => []),
     ]);
 
   // 출결을 member_id → (session_date → status) 로 정리
@@ -308,7 +308,7 @@ async function fetchFromServer(cohortId) {
   markLunch(rows, kimbapMap, sessions);
 
   const homeworkMap = indexHomework(homework, cohortId,
-    new Set(retakers.map(r => uuidToId.get(r.member_id)).filter(Boolean)));
+    new Map(retakers.map(r => [uuidToId.get(r.member_id), r.done_cohort])));
 
   const { progress: progressMap, needHomework: needHomeworkMap, makeup: makeupMap } =
     indexProgress(progress, needHomework, makeup);
@@ -344,14 +344,18 @@ async function fetchFromServer(cohortId) {
 // 그대로 두면 목록에 같은 과제가 두 번 뜬다. (강의 · 유형 · 낸 기수)가 같으면 하나로 본다.
 //
 //   cohort   지난 기수에 낸 것이면 그 기수 이름, 이번 기수 것이면 ''
-//   counts   이번 기수의 그 주차에 붙일 수 있나. 이미 수료하고 다시 듣는 분의 지난 기수 과제만 false
-//            (판정과 같은 규칙 — supabase/views.sql 의 v_creditable_homework)
-function indexHomework(rows, cohortId, retakers) {
+//
+// 이미 수료한 분은 **수료한 기수까지 낸 것을 뺀다** — 끝난 과정의 과제라 이번에 인정되지 않는다.
+// 수료한 뒤에 다시 듣기 시작해 다음 기수로 넘어온 분은 그 사이에 낸 것이 남는다.
+// (판정과 같은 규칙 — supabase/views.sql 의 v_creditable_homework)
+function indexHomework(rows, cohortId, doneCohort) {
+  const cohortNo = (c) => parseInt(c, 10) || 0;
   const byPerson = new Map();
   for (const h of rows) {
     if (!h.members) continue;
     const id = `${h.members.name}${h.members.phone || ''}`;
     const cohort = h.cohort_id && h.cohort_id !== cohortId ? h.cohort_id : '';
+    if (cohort && doneCohort.has(id) && cohortNo(cohort) <= cohortNo(doneCohort.get(id))) continue;
     const list = byPerson.get(id) || byPerson.set(id, new Map()).get(id);
     const key = `${h.session_label}|${h.type}|${cohort}`;
     const prev = list.get(key);
@@ -369,7 +373,6 @@ function indexHomework(rows, cohortId, retakers) {
       url: h.url || '',
       submittedAt: h.submitted_at || '',
       cohort,
-      counts: !(cohort && retakers.has(id)),
     });
   }
   return Object.fromEntries([...byPerson].map(([id, list]) => [id, [...list.values()]]));
@@ -738,14 +741,9 @@ export function getKimbapDetail(memberId) {
   return state.kimbap[memberId] || {};
 }
 
-/** 낸 과제 전부. 지난 기수에 낸 것은 cohort 에 그 기수 이름이 있다 (제출 내역 목록용) */
+/** 낸 과제. 지난 기수에 낸 것은 cohort 에 그 기수 이름이 있다. 이미 수료한 과정의 것은 없다 (indexHomework) */
 export function getHomeworkList(memberId) {
   return state.homework[memberId] || [];
-}
-
-/** 이번 기수의 주차에 붙일 과제 (출결 칸의 📝 · 출력물의 ✓ 용). 다시 듣는 분은 이번 기수에 낸 것만 */
-export function getWeekHomework(memberId) {
-  return getHomeworkList(memberId).filter(h => h.counts !== false);
 }
 
 /**

@@ -7,8 +7,8 @@
 import {
     getKimbapMonths, getKimbapNotices, getKimbapSubmission, hasKimbap, saveKimbap, refreshKimbap,
     getMembers, getTeamMembers, getHostTeams, getSessions, getOnsite, isOnlineLocation, isTutorRole, subscribe,
-} from './members-data.js?v=154';
-import { adminDb, getAdminToken } from './admin-auth.js?v=154';
+} from './members-data.js?v=155';
+import { adminDb, getAdminToken } from './admin-auth.js?v=155';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

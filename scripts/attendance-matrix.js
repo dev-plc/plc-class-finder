@@ -12,9 +12,9 @@
 import {
     getSessions,
     getKimbapDetail,
-    getWeekHomework,
+    getHomeworkList,
     getCompletionOutlook,
-} from './members-data.js?v=154';
+} from './members-data.js?v=155';
 
 // ============================================================================
 // 세션명 정규화
@@ -55,6 +55,10 @@ export function normalizeSessionKey(s) {
 export function homeworkSessionKey(hw) {
     return normalizeSessionKey(hw?.sessionLabel || hw?.session || '');
 }
+
+// 과제 유형이 보충 인정 대상인가. views.sql 의 is_makeup_type() · 시트 htaIsMakeup_ 과 같은 규칙.
+// 여기서 판정하지 않는다 — 인정은 DB 가 정한다. 화면이 '과제만 낸 주차' 를 가려 말하는 데만 쓴다.
+export const isMakeupType = (t) => String(t || '').includes('과제+소감문');
 
 // 특정 세션명에 매칭되는 과제 제출 목록
 export function homeworkForSession(homeworkList, sessionName) {
@@ -178,7 +182,7 @@ export function renderTeamMatrix(scrollEl, teamName, members, { expanded = false
     const bodyRows = sorted.map(m => {
         const id = m.id || (String(m.name || '') + String(m.phone || ''));
         const kimbapDetail = getKimbapDetail(id);
-        const homeworkList = getWeekHomework(id);
+        const homeworkList = getHomeworkList(id);
 
         const cells = cols.map(c => {
             const s = classifyStatus(m[c.mmdd], c.isFuture);
