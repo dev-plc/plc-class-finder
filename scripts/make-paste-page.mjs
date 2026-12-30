@@ -36,7 +36,7 @@ const card = (f) => `
     <button type="button" class="copy" aria-describedby="m${files.indexOf(f)}">전체 복사</button>
   </div>
   <p class="msg" id="m${files.indexOf(f)}" role="status"></p>
-  <details><summary>코드 보기</summary><textarea readonly spellcheck="false" wrap="off" aria-label="${esc(f.name)} 코드"></textarea></details>
+  <textarea readonly spellcheck="false" wrap="off" aria-label="${esc(f.name)} 코드"></textarea>
   <p class="check">붙여넣은 뒤 Ctrl+F 로 <code>${esc(f.mark)}</code> 이 보이면 맞습니다.</p>
 </article>`;
 
@@ -79,13 +79,11 @@ h3{font-size:1.1rem;margin:0}
 .meta,.check{margin:0;font-size:.9rem}
 .copy{flex:none;min-width:128px;min-height:48px;padding:0 16px;border:0;border-radius:8px;background:var(--go);color:var(--goink);font:inherit;font-weight:700;cursor:pointer}
 .done .copy{background:var(--ok);color:var(--card)}
-.copy:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+.copy:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--go);outline-offset:2px}
 .msg{margin:8px 0 0;font-weight:600;color:var(--ok)}
 .msg:empty{display:none}
 .msg.bad{color:var(--bad)}
-details{margin:10px 0 6px}
-summary{cursor:pointer;padding:6px 0;color:var(--sub);font-size:.95rem}
-textarea{width:100%;height:240px;border:1px solid var(--line);border-radius:6px;background:var(--code);color:var(--ink);font:12.5px/1.5 ui-monospace,Consolas,Menlo,monospace;padding:10px;resize:vertical}
+textarea{display:block;width:100%;height:220px;margin:12px 0 10px;border:1px solid var(--line);border-radius:6px;background:var(--code);color:var(--ink);font:12.5px/1.5 ui-monospace,Consolas,Menlo,monospace;padding:10px;resize:vertical}
 code{background:var(--code);border-radius:4px;padding:1px 5px;font:.92em ui-monospace,Consolas,Menlo,monospace}
 .after{margin:12px 0 0;padding-left:34px}
 .after ol,.todo{margin:4px 0;padding-left:22px}
@@ -101,11 +99,10 @@ var codes = JSON.parse(document.getElementById('d').textContent);
 // 앱 안에서 열면 클립보드 권한이 없을 수 있다 → 옛 방식 → 그래도 안 되면 골라 두고 직접 복사하게 한다
 function oldCopy(t) { t.focus(); t.select(); t.setSelectionRange(0, t.value.length); try { return document.execCommand('copy'); } catch (e) { return false; } }
 document.querySelectorAll('.file').forEach(function (el) {
-  var i = +el.dataset.i, box = el.querySelector('textarea'), btn = el.querySelector('.copy'), msg = el.querySelector('.msg'), more = el.querySelector('details');
+  var i = +el.dataset.i, box = el.querySelector('textarea'), btn = el.querySelector('.copy'), msg = el.querySelector('.msg');
   box.value = codes[i];
-  function done() { more.open = false; el.classList.add('done'); btn.textContent = '✓ 복사함'; msg.className = 'msg'; msg.textContent = '복사했습니다. 이제 ' + el.querySelector('h3').textContent + ' 파일에 붙여넣으세요.'; }
+  function done() { el.classList.add('done'); btn.textContent = '✓ 복사함'; msg.className = 'msg'; msg.textContent = '복사했습니다. 이제 ' + el.querySelector('h3').textContent + ' 파일에 붙여넣으세요.'; }
   function fallback() {
-    more.open = true;
     if (oldCopy(box)) return done();
     msg.className = 'msg bad'; msg.textContent = '저절로 복사되지 않았습니다. 아래 코드가 모두 골라져 있으니 Ctrl+C (휴대폰은 길게 눌러 복사) 를 누르세요.';
   }
