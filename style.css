@@ -479,6 +479,16 @@ body.dark-mode .icon-btn:hover {
     line-height: 1.2;
 }
 .hw-types { color: #6b7280; font-size: calc(11px * var(--font-scale)); line-height: 1.2; }
+/* 지난 기수에 낸 과제 — 이번 기수에 낸 것과 가린다 */
+.hw-cohort {
+    display: inline-block; padding: 0 5px; border-radius: 999px;
+    background: #ede9fe; color: #5b21b6; font-size: calc(10px * var(--font-scale)); font-weight: 700; line-height: 1.5;
+}
+.badge-homework small, .mx-badges small { font-size: 0.85em; font-weight: 700; }
+/* 어두운 화면에서 흰 바탕에 흰 글씨가 되던 것 */
+body.dark-mode .note-status.homework-list { background: var(--warm-beige); }
+body.dark-mode .hw-types { color: #cbd5e1; }
+body.dark-mode .hw-row { border-bottom-color: #475069; }
 .hw-links {
     display: inline-flex;
     align-items: center;

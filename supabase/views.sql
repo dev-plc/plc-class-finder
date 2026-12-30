@@ -28,6 +28,8 @@ drop view if exists v_makeup_detail;
 drop view if exists v_homework_required;
 drop view if exists v_completion_status;
 drop view if exists v_attendance_summary;
+drop view if exists v_creditable_homework;
+drop view if exists v_retakers;
 
 -- ===================================================================
 -- 상수: 수료 요건
@@ -77,6 +79,54 @@ returns boolean language sql immutable as $$
 $$;
 
 -- ===================================================================
+-- 0. 다시 듣는 분 · 보충으로 셀 수 있는 제출 (2026-12-30)
+--
+-- 과제는 기수를 넘어 센다. 사람은 기수마다 다른 uuid 를 받으므로 member_id 로 맺으면
+-- 지난 기수에 낸 것이 통째로 빠진다. 그래서 이름 + 전화(뒷자리)로 찾는다.
+--   이어 듣는 분  지난 기수에 낸 과제도 센다 — 그 과제로 메운 주차('과제')를 들고 넘어온다
+--   다시 듣는 분  앞 기수에 이미 수료했다. 처음부터 새로 듣는 것이므로 이번 기수에 낸 것만 센다.
+--                안 가르면 이번에 결석해도 지난 기수 과제로 인정된다
+-- 날짜만으로 모두를 가르면 이어 듣는 분의 인정이 사라진다 (4기를 시작할 때 네 분).
+--
+-- 어느 기수에 낸 것인지는 homework_submissions.cohort_id 다. 동기화가 제출일로 정한다
+-- (첫 수업 7일 전부터 그 기수). 여기서 날짜를 다시 계산하지 않는다.
+--
+-- 아래 세 뷰(v_attendance_summary · v_homework_required · v_makeup_detail)가 v_creditable_homework
+-- 하나를 쓴다. 짝짓기를 뷰마다 적던 때 하나를 빠뜨려 서로 다른 답을 낸 적이 있다.
+-- 시트 쪽 같은 규칙: gas/homeworkToAttendance.js 의 htaIsPastWork_ · htaDoneBefore_
+-- ===================================================================
+create or replace view v_retakers as
+select m.id as member_id, m.cohort_id
+from members m
+join cohorts c on c.id = m.cohort_id
+where exists (
+  select 1
+  from members pm
+  join cohorts pc on pc.id = pm.cohort_id and pc.started_at < c.started_at
+  left join cohort_results r on r.cohort_id = pm.cohort_id and r.member_id = pm.id
+  where pm.name = m.name and pm.phone = m.phone
+    -- 기수 결과를 기록했으면 그것이 답이고, 아직이면 시트의 '수료' 칸을 본다
+    and case when r.outcome is not null then r.outcome = '수료'
+             else upper(btrim(coalesce(pm.completion, ''))) = 'O' end
+);
+
+create or replace view v_creditable_homework as
+select
+  m.id           as member_id,
+  h.session_label,
+  h.type,
+  h.url,
+  h.submitted_at,
+  h.cohort_id    as submitted_cohort
+from members m
+join cohorts c on c.id = m.cohort_id
+join members hm on hm.name = m.name and hm.phone = m.phone
+join homework_submissions h on h.member_id = hm.id and is_makeup_type(h.type)
+join cohorts hc on hc.id = h.cohort_id
+where hc.started_at >= c.started_at
+   or m.id not in (select member_id from v_retakers);
+
+-- ===================================================================
 -- 1. 인원별 출석 집계
 -- ===================================================================
 create or replace view v_attendance_summary as
@@ -110,16 +160,11 @@ scored as (
     is_absent(raw_status)                               as absent,
     -- '-' : 하차·중도합류·휴강 등 사유를 구분하지 않고 집계에서 제외
     (raw_status = '-')                                  as skipped,
-    -- 해당 주차 과제 제출 여부.
-    -- 사람은 기수마다 다른 uuid 를 받으므로 member_id 로 맺으면 지난 기수에
-    -- 낸 것이 통째로 빠진다. 이름+전화(뒷자리)로 찾는다 —
-    -- carry-over-attendance.mjs 가 쓰는 짝짓기 규칙과 같다.
+    -- 이 주차를 메울 수 있는 과제+소감문을 냈는가 (v_creditable_homework)
     exists (
-      select 1 from homework_submissions h
-      join members hm on hm.id = h.member_id
-      where hm.name = att.name and hm.phone = att.phone
+      select 1 from v_creditable_homework h
+      where h.member_id = att.member_id
         and h.session_label = att.session_label
-        and is_makeup_type(h.type)
     )                                                    as has_homework
   from att
 )
@@ -191,19 +236,14 @@ left join attendance a
 -- 안내 대상이 통째로 사라진다 (h 가 없는 행이 먼저 걸러진다).
 -- 여기 걸리지 않은 사람 = 아직 낼 것이 남은 사람이고, 이제 '과제만 낸 사람' 도
 -- 그 안에 남아야 한다.
-left join (
-  select h.id, hm.name, hm.phone, h.session_label, h.type
-  from homework_submissions h
-  join members hm on hm.id = h.member_id
-) h on h.name = m.name and h.phone = m.phone
-   and h.session_label = s.label_norm
-   and is_makeup_type(h.type)
+left join v_creditable_homework h
+       on h.member_id = m.id and h.session_label = s.label_norm
 where
   -- 결석한 주차만 ('-'와 빈칸은 안내 대상이 아니다). 미래 주차라도 'X'가 찍혀있으면 안내한다.
-  -- '과제' 라고 적혔는데 제출 기록이 없으면 아래 h.id is null 로 걸려 안내된다.
+  -- '과제' 라고 적혔는데 제출 기록이 없으면 아래 h.member_id is null 로 걸려 안내된다.
   is_absent(a.status)
   -- 아직 제출 안 한 건만
-  and h.id is null
+  and h.member_id is null
   and m.status = 'active';
 
 -- ===================================================================
@@ -255,6 +295,13 @@ group by team, cohort_id;
 -- GRANT
 -- ===================================================================
 grant select on v_attendance_summary to anon, authenticated, service_role;
+-- v_retakers 는 화면이 읽는다 (지난 기수 과제를 이번 주차에 붙이지 않으려고). 누가 수료했는지는 이미
+-- v_cohort_results 로 공개돼 있고, 여기 있는 것은 uuid 뿐이다.
+-- v_creditable_homework 는 뷰끼리만 쓴다. Supabase 가 새 뷰에 주는 기본 권한을 거둔다.
+grant select on v_retakers to anon, authenticated, service_role;
+revoke insert, update, delete, truncate on v_retakers from anon, authenticated;
+revoke all on v_creditable_homework from anon, authenticated;
+grant select on v_creditable_homework to service_role;
 -- v_completion_status 는 admin_note 를 뺀 열만 공개한다 (lock_member_columns.sql 과 같다).
 -- 뷰는 만든 사람 권한으로 돌아 members 의 열 잠금을 건너뛰므로 여기서 따로 막는다.
 -- 표 단위로 grant 하면 이 파일을 다시 돌릴 때마다 잠금이 풀린다.
@@ -333,16 +380,8 @@ with base as (
     on s.cohort_id = m.cohort_id and s.is_class is true
   left join attendance a
     on a.member_id = m.id and a.session_date = s.session_date
-  -- 사람은 기수마다 다른 uuid 를 받으므로 member_id 로 맺으면 지난 기수에 낸
-  -- 것이 통째로 빠진다. 이름+전화(뒷자리)로 찾는다 — v_attendance_summary ·
-  -- v_homework_required 와 같은 규칙이다.
-  --
-  -- 기수 간 매칭을 열 때 그 둘만 고치고 여기를 빠뜨려, 같은 규칙을 쓴다는
-  -- 세 뷰가 서로 다른 답을 내고 있었다 (CLAUDE.md 가 경고한 바로 그것이다).
-  join members hm2 on hm2.name = m.name and hm2.phone = m.phone
-  join homework_submissions h
-    on h.member_id = hm2.id and h.session_label = s.label_norm
-   and is_makeup_type(h.type)
+  join v_creditable_homework h
+    on h.member_id = m.id and h.session_label = s.label_norm
   where is_absent(a.status)
   order by m.id, s.session_date, h.submitted_at nulls last
 ),

@@ -9,6 +9,10 @@
 // 이 파일은 배포가 필요 없다. 메뉴·편집기·트리거 실행은 늘 저장된 최신 코드가 돈다.
 // (배포는 URL 로 부르는 웹 앱에만 필요하다 — 그건 doGet.js 쪽 이야기다)
 //
+// 핵심 변경 (v51):
+//   - 연결 점검이 homeworkToAttendance v40 · checkHomeworkIds v38 을 기대한다. 코드는 이 한 줄만 바뀌었다 —
+//     새 번호는 경고하지 않으므로(v46) 이 파일은 다음에 붙일 일이 있을 때 같이 붙이면 된다.
+//
 // 핵심 변경 (v50):
 //   - 메뉴 '기수 전환' 에 '4. 앱을 새 기수로 바꾸기' (switchCohort.js v53 의 plcNextApp) — GitHub 을 열지 않고 새 기수를 시작한다.
 //   - 연결 점검이 웹앱의 번호도 본다. 웹앱이 v46 보다 옛것이면 4번이 되지 않는다.
@@ -180,13 +184,13 @@ function pullNormalizeId_(v) {
     .replace(/[^0-9A-Za-z\uAC00-\uD7A3]/g, "");
 }
 
-var PLC_PULL_VERSION = 50;   // 머리말의 '핵심 변경' 과 같이 올린다
+var PLC_PULL_VERSION = 51;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 // 같은 프로젝트의 다른 파일들이 지금 몇 번이어야 하는가.
 // ⚠️ homeworkToAttendance.js 의 HTA_VERSION · checkHomeworkIds.js 의 CHK_VERSION ·
 //    archiveAttendance.js 의 ARC_VERSION · switchCohort.js 의 SWC_VERSION 을 올리면 여기 숫자도 같이 올린다.
 //    그래야 연결 점검이 옛 파일을 알아본다.
-var PLC_SHEET_EXPECTED = { homeworkToAttendance: 39, checkHomeworkIds: 37, archiveAttendance: 43, switchCohort: 53 };
+var PLC_SHEET_EXPECTED = { homeworkToAttendance: 40, checkHomeworkIds: 38, archiveAttendance: 43, switchCohort: 53 };
 
 // 시트 프로젝트 다섯 파일의 버전. 옛 번호이거나 없는 파일이 있으면 그 파일을 다시 붙여넣는다.
 function plcSheetVersions_() {

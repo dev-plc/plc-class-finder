@@ -11,7 +11,7 @@
 // 읽기만 Supabase 에서 바로 한다 (빠르다). 쓰기는 반드시 GAS 를 거친다 —
 // 앱이 DB 를 직접 쓰면 시트와 두 곳에서 쓰는 꼴이 되어 반드시 어긋난다.
 
-import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=153';
+import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=154';
 
 export const MODULE_VERSION = 'members-data v65';
 
@@ -37,7 +37,7 @@ export function isTutorRole(role) {
 // ============================================================================
 // localStorage 키 버전. 저장하는 데이터의 모양이 바뀌면 올린다.
 // (올리지 않으면 옛 모양이 캐시에서 그대로 나와 화면이 안 바뀐다)
-const CACHE_VERSION = 38;
+const CACHE_VERSION = 39;
 const CK = {
   members:     `plc_members_v${CACHE_VERSION}`,
   locationMap: `plc_location_map_v${CACHE_VERSION}`,
@@ -61,7 +61,7 @@ const state = {
   sessions: [],      // [{session_date, label, label_norm, is_class, session_no}]
   locationMap: {},
   teamLinks: {},
-  homework: {},      // { id: [{session, type, url, submittedAt}, ...] }
+  homework: {},      // { id: [{session, type, url, submittedAt, cohort, counts}, ...] }
   kimbap: {},        // { id: { '교리1': {applied, date}, ... } }
   progress: {},      // { uuid: {credited, required, remaining_needed, ...} }
   needHomework: {},  // { uuid: [{session_label, session_date}, ...] }
@@ -239,7 +239,7 @@ async function fetchFromServer(cohortId) {
   const enc = encodeURIComponent(cohortId);
 
   const [members, sessions, attendance, kimbap, homework, teamLinks, locationMaps,
-         progress, needHomework, makeup, hosts, visits, signup] =
+         progress, needHomework, makeup, hosts, visits, signup, retakers] =
     await Promise.all([
       // 행 수가 늘어나는 것은 전부 나눠 받는다 (아래 order 는 페이징에 필수)
       //
@@ -266,7 +266,7 @@ async function fetchFromServer(cohortId) {
       // 정렬은 반드시 고유해야 한다. sbSelectAll 이 limit/offset 으로 넘기므로
       // (session_label, type) 처럼 수백 행이 같은 값이면 페이지 경계에서 행이
       // 조용히 빠지거나 겹친다. 지금은 한 페이지(1000)에 들어와 안 보일 뿐이다.
-      sbSelectAll(`homework_submissions?select=session_label,session_raw,type,url,submitted_at,members!inner(name,phone)` +
+      sbSelectAll(`homework_submissions?select=cohort_id,session_label,session_raw,type,url,submitted_at,members!inner(name,phone)` +
                   `&order=member_id,session_label,type`),
       sbSelect(`team_links?select=team,chat_url&cohort_id=eq.${enc}`),
       sbSelect(`location_maps?select=location,image_url,detail_url`),
@@ -279,6 +279,8 @@ async function fetchFromServer(cohortId) {
       sbSelectAll(`onsite_visits?select=member_id,session_date,host_team,planned,attended&cohort_id=eq.${enc}` +
                   `&order=member_id,session_date`).catch(() => null),
       fetchSignup(cohortId).catch(() => null),
+      // 앞 기수에 수료하고 다시 듣는 분. 못 받으면 아무도 없는 것으로 본다 — 표시만 달라지고 판정은 DB 가 한다
+      sbSelectAll(`v_retakers?select=member_id&cohort_id=eq.${enc}&order=member_id`).catch(() => []),
     ]);
 
   // 출결을 member_id → (session_date → status) 로 정리
@@ -305,24 +307,8 @@ async function fetchFromServer(cohortId) {
 
   markLunch(rows, kimbapMap, sessions);
 
-  const homeworkMap = {};
-  for (const h of homework) {
-    if (!h.members) continue;
-    const key = `${h.members.name}${h.members.phone || ''}`;
-    (homeworkMap[key] ||= []).push({
-      // session       화면에 보여 줄 시트 원문 ('13강 성경적비폭력대화1')
-      // sessionLabel  맞추는 데 쓸 값. 동기화가 정한 정규 라벨 ('성경적대화1')
-      //
-      // 원문만 담았더니 앱이 커리큘럼 규칙(13~16강 = 성경적대화1~4)을 다시
-      // 풀어야 했고, 그 규칙이 동기화에만 있어서 13~16강 과제가 화면에서
-      // 통째로 안 뜨는 버그가 났다. 라벨은 이미 받아 오고 있었다.
-      session: h.session_raw || h.session_label,
-      sessionLabel: h.session_label || '',
-      type: h.type || '',
-      url: h.url || '',
-      submittedAt: h.submitted_at || '',
-    });
-  }
+  const homeworkMap = indexHomework(homework, cohortId,
+    new Set(retakers.map(r => uuidToId.get(r.member_id)).filter(Boolean)));
 
   const { progress: progressMap, needHomework: needHomeworkMap, makeup: makeupMap } =
     indexProgress(progress, needHomework, makeup);
@@ -350,6 +336,43 @@ async function fetchFromServer(cohortId) {
     onsite: hosts && visits ? indexOnsite(hosts, visits) : null,
     signup,
   };
+}
+
+// 과제 제출을 사람(이름+뒤 4자리)별로 묶는다.
+//
+// 이어 듣는 분의 지난 기수 과제는 DB 에 두 벌이다 — 지난 기수 uuid 와 이번 기수 uuid 에 하나씩.
+// 그대로 두면 목록에 같은 과제가 두 번 뜬다. (강의 · 유형 · 낸 기수)가 같으면 하나로 본다.
+//
+//   cohort   지난 기수에 낸 것이면 그 기수 이름, 이번 기수 것이면 ''
+//   counts   이번 기수의 그 주차에 붙일 수 있나. 이미 수료하고 다시 듣는 분의 지난 기수 과제만 false
+//            (판정과 같은 규칙 — supabase/views.sql 의 v_creditable_homework)
+function indexHomework(rows, cohortId, retakers) {
+  const byPerson = new Map();
+  for (const h of rows) {
+    if (!h.members) continue;
+    const id = `${h.members.name}${h.members.phone || ''}`;
+    const cohort = h.cohort_id && h.cohort_id !== cohortId ? h.cohort_id : '';
+    const list = byPerson.get(id) || byPerson.set(id, new Map()).get(id);
+    const key = `${h.session_label}|${h.type}|${cohort}`;
+    const prev = list.get(key);
+    if (prev && prev.submittedAt >= (h.submitted_at || '')) continue;
+    list.set(key, {
+      // session       화면에 보여 줄 시트 원문 ('13강 성경적비폭력대화1')
+      // sessionLabel  맞추는 데 쓸 값. 동기화가 정한 정규 라벨 ('성경적대화1')
+      //
+      // 원문만 담았더니 앱이 커리큘럼 규칙(13~16강 = 성경적대화1~4)을 다시
+      // 풀어야 했고, 그 규칙이 동기화에만 있어서 13~16강 과제가 화면에서
+      // 통째로 안 뜨는 버그가 났다. 라벨은 이미 받아 오고 있었다.
+      session: h.session_raw || h.session_label,
+      sessionLabel: h.session_label || '',
+      type: h.type || '',
+      url: h.url || '',
+      submittedAt: h.submitted_at || '',
+      cohort,
+      counts: !(cohort && retakers.has(id)),
+    });
+  }
+  return Object.fromEntries([...byPerson].map(([id, list]) => [id, [...list.values()]]));
 }
 
 // 김밥 신청 기간 · 조별 제출 · 안내 메모 (supabase/kimbap_signup.sql).
@@ -715,8 +738,14 @@ export function getKimbapDetail(memberId) {
   return state.kimbap[memberId] || {};
 }
 
+/** 낸 과제 전부. 지난 기수에 낸 것은 cohort 에 그 기수 이름이 있다 (제출 내역 목록용) */
 export function getHomeworkList(memberId) {
   return state.homework[memberId] || [];
+}
+
+/** 이번 기수의 주차에 붙일 과제 (출결 칸의 📝 · 출력물의 ✓ 용). 다시 듣는 분은 이번 기수에 낸 것만 */
+export function getWeekHomework(memberId) {
+  return getHomeworkList(memberId).filter(h => h.counts !== false);
 }
 
 /**

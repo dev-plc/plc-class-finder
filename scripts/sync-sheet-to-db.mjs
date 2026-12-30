@@ -858,29 +858,30 @@ if (kimbapExtraLabels.size) {
 // upsert 키가 (member_id, session_label, type) 이므로 최신 1건만 남긴다.
 //
 // 과제 탭은 폼 응답이 계속 쌓이는 곳이라 지난 기수 응답이 남아 있기 쉽다.
-// 대부분은 그 사람이 새 기수 명단에 없어 자연히 걸러지지만,
-// 지난 기수에서 이월된 사람은 ID(이름+전화)가 같아 그대로 붙어 버린다.
-// 그러면 내지도 않은 과제로 결석 보충을 인정받는다.
-// 이 기수 첫 강의보다 먼저 제출된 건은 지난 기수 것으로 보고 뺀다.
+// 이어 듣는 사람은 ID(이름+전화)가 같아 지난 기수 응답도 그대로 붙는다. 버리지 않고
+// **어느 기수에 낸 것인지** 를 cohort_id 에 적는다. 이미 수료하고 다시 듣는 분은 이번 기수에
+// 낸 것만 세므로(views.sql 의 v_creditable_homework) 이 값이 판정을 정한다.
 const cohortStart = sessions[0]?.session_date || null;
 
-// 어느 기수 응답인지 가르는 기준은 '이 기수가 시작하는 달의 1일' 이다.
+// 어느 기수에 낸 것인지 가르는 기준은 '첫 수업 7일 전' 이다.
 //
 // 과제는 강의 전에 미리 내는 것이 기본이고 사후 제출도 된다.
 // 그래서 '이 기수 첫 강의' 나 '아직 안 한 강의' 로는 가를 수 없다.
-// 기수와 기수 사이에는 빈 달이 있으므로, 시작 달 1일부터 들어온 것은
-// 전부 이번 기수 것으로 본다.
-//   3기 첫 강의 08/09 → 기준일 2026-07-31 → 8월 이후 제출은 전부 3기
+//   4기 첫 강의 01/03 → 12/27 부터 낸 것은 4기
 //
-// 달 경계와 다르게 잡아야 하면 --homework-since 로 지정한다.
-function prevMonthEnd(isoDate) {
-  const d = new Date(isoDate + 'T00:00:00Z');
-  d.setUTCDate(1);   // 그 달 1일
-  d.setUTCDate(0);   // 전월 말일
+// 한때 '시작하는 달의 1일' 이었다. 1월 3일에 시작하는 4기는 12월 30일에 낸 교리1 이 3기 것이 된다
+// (2026-12-30 에 실제로 두 건). 3기까지는 어느 쪽으로 해도 같다.
+// ⚠️ gas/homeworkToAttendance.js 의 HTA_EARLY_DAYS 와 같은 값이다 — 같이 고친다.
+const HOMEWORK_EARLY_DAYS = 7;
+
+// 이 날짜 **뒤** 에 낸 것부터 그 기수다. 다르게 잡아야 하면 --homework-since 로 지정한다.
+function homeworkBoundary(firstClass) {
+  const d = new Date(String(firstClass).slice(0, 10) + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - HOMEWORK_EARLY_DAYS - 1);
   return d.toISOString().slice(0, 10);
 }
 const homeworkCutoff = getArg('homework-since')
-  || (cohortStart ? prevMonthEnd(cohortStart) : null);
+  || (cohortStart ? homeworkBoundary(cohortStart) : null);
 
 // 기수 경계표. 제출 시각으로 '어느 기수 것인지' 를 정하는 데 쓴다.
 //
@@ -890,16 +891,18 @@ const homeworkCutoff = getArg('homework-since')
 // 낸 것은 사실이므로 버리지 않는다. 기수만 가려 적는다.
 const cohortBounds = [];
 if (sb) {
-  const { data } = await sb.from('cohorts')
-    .select('id, started_at').order('started_at', { ascending: true });
+  const { data } = await sb.from('cohorts').select('id, started_at');
   for (const c of (data || [])) {
-    if (!c.started_at) continue;
-    cohortBounds.push({ id: c.id, boundary: prevMonthEnd(String(c.started_at).slice(0, 10)) });
+    if (c.started_at && c.id !== COHORT_ID) cohortBounds.push({ id: c.id, boundary: homeworkBoundary(c.started_at) });
   }
 }
-const knownCohorts = new Set(cohortBounds.map(c => c.id));
+// 이 기수는 시트의 일정으로 넣는다. 새 기수를 처음 만들 때는 cohorts 에 아직 줄이 없어,
+// DB 만 보면 첫 동기화에서 이번 기수 과제가 전부 앞 기수 것으로 적힌다.
+if (homeworkCutoff) cohortBounds.push({ id: COHORT_ID, boundary: homeworkCutoff });
+cohortBounds.sort((a, b) => (a.boundary < b.boundary ? -1 : 1));
+const knownCohorts = new Set([...cohortBounds.map(c => c.id), COHORT_ID]);
 
-// 제출일이 속한 기수. 경계 규칙은 기준일과 같다 — 시작 달 1일부터 그 기수 것이다.
+// 제출일이 속한 기수.
 // 모든 기수보다 이르면 가장 오래된 기수로 적는다.
 // cohort_id 가 not null + references cohorts(id) 라 빈 값을 못 쓰고,
 // 없는 기수 이름을 적으면 외래키에 걸려 배치 전체가 실패한다.
@@ -912,7 +915,7 @@ function cohortOf(iso) {
 }
 
 if (homeworkCutoff) {
-  const src = getArg('homework-since') ? '직접 지정' : '기수 시작 달의 1일 기준';
+  const src = getArg('homework-since') ? '직접 지정' : `첫 수업 ${HOMEWORK_EARLY_DAYS}일 전부터`;
   console.log(`ℹ️  과제 기준일: ${homeworkCutoff} (${src}). 그 뒤 제출은 이 기수 것으로 적는다`);
 } else {
   console.warn('⚠️  세션이 없어 과제를 제출 시각으로 거르지 않습니다.\n');
@@ -1023,8 +1026,8 @@ for (const [gasId, list] of Object.entries(homeworkIn)) {
       // 출처는 오히려 분명하다 — 담당자가 실물을 받고 적은 것이다. 버리는 바람에
       // 정작 챙겨야 할 오프라인 제출이 조용히 사라지고 있었다. 이제 그대로 넣는다.
       //
-      // 지난 기수에도 있던 사람의 옛 제출이 섞일 수는 있다. 그래도 그 사람이
-      // 실제로 냈다는 사실은 같으므로 문제가 되지 않는다.
+      // 어느 기수 것인지는 알 수 없어 이 기수로 적는다. 지난 기수 것이면 시트의 그 칸에
+      // '3기' 라고 적는다 — 기수를 바꾸기 전에 해 두지 않으면 새 기수 것이 된다.
       // 이번 기수 명단에 없는 사람은 아래에서 uuid 를 못 찾아 어차피 떨어진다.
       //
       // 건수는 계속 센다 — 손입력이 갑자기 수백 건 늘면 잘못 붙여넣은 것이라
@@ -1046,7 +1049,10 @@ for (const [gasId, list] of Object.entries(homeworkIn)) {
     const prev = homeworkByKey.get(key);
     if (!prev) { homeworkByKey.set(key, row); continue; }
     homeworkDupes++;
-    // 제출 시각이 늦은 쪽을 채택 (시각 없으면 나중에 나온 것)
+    // 늦은 기수의 것 → 제출 시각이 늦은 것 (시각 없으면 나중에 나온 것). 기수를 먼저 보는 이유:
+    // 이번 기수에 받아 손으로 적은 것(시각 없음)이 지난 기수의 폼 응답에 밀리면, 다시 듣는 분은 안 낸 것이 된다
+    const prevNo = cohortNo(prev.cohort_id) ?? 0, curNo = cohortNo(row.cohort_id) ?? 0;
+    if (curNo !== prevNo) { if (curNo > prevNo) homeworkByKey.set(key, row); continue; }
     const prevAt = prev.submitted_at ? Date.parse(prev.submitted_at) : -Infinity;
     const curAt  = row.submitted_at  ? Date.parse(row.submitted_at)  : -Infinity;
     if (curAt >= prevAt) homeworkByKey.set(key, row);

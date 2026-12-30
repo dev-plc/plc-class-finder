@@ -1773,8 +1773,8 @@ body.dark-mode .ab-note { background: #3a2f1a; color: #fbbf24; }
     background: #f9fafb; border: 1px solid #eceef1;
 }
 .md-row-key { font-size: 13px; font-weight: 700; color: #b54708; }
-.md-row-type { font-size: 12px; color: #475467; margin-left: auto; }
-.md-row-when { font-size: 12px; color: #667085; }
+.md-row-type { font-size: 12px; color: #475467; margin-left: auto; white-space: nowrap; }
+.md-row-when { font-size: 12px; color: #667085; white-space: nowrap; }
 .md-row-type + .md-row-when { margin-left: 0; }
 .md-row-when:first-of-type:not(.md-row-type + *) { margin-left: auto; }
 /* 파일을 둘 낸 과제는 🔗1 🔗2 로 나란히 선다. 붙어 버리지 않게 띄운다. */

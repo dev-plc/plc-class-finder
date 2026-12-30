@@ -8,8 +8,14 @@
 //
 // 메뉴: PLC → 과제 아이디 점검  (dbPull.js 의 plcAddMenu)
 //
+// 핵심 변경 (v38):
+//   - '지난 기수 제출' 을 가르는 날이 첫 수업 7일 전이다 (전에는 시작하는 달의 1일). 1월 3일에 시작하는 4기에서
+//     12월 30일에 낸 교리1 이 '지난 기수 제출' 로 묻혀, 명단에 빠진 새 분을 놓칠 뻔했다 (2026-12-30).
+//   - 날짜 칸에 '3기' 처럼 앞 기수가 적힌 것도 '지난 기수 제출' 로 모은다. 전에는 '명단에 없음' 에 섞였다.
+//   - 둘 다 homeworkToAttendance.js 의 함수(htaLoadRosters_ · htaIsPastWork_)로 가른다 (v40 이상이어야 한다).
+//
 // 핵심 변경 (v37):
-//   - 해를 넘기는 기수의 1월에 기수 시작을 엉뚱한 해로 잡던 것 (chkCohortStart_). 날짜 하나씩 '오늘보다 뒤면 작년'
+//   - 해를 넘기는 기수의 1월에 기수 시작을 엉뚱한 해로 잡던 것 (지금은 homeworkToAttendance.js 의 htaHomeworkFrom_). 날짜 하나씩 '오늘보다 뒤면 작년'
 //     으로 가르면 12월 → 1월로 넘어가는 일정이 두 해로 찢어진다. 일정을 통째로 놓고 오늘과 가장 가까운 해를 쓴다.
 //
 // 핵심 변경 (v36):
@@ -34,7 +40,7 @@
 //   제출 시각을 못 읽음   '0920' 처럼 날짜로 읽을 수 없다 → 2026-09-20 처럼 고친다
 //                        (명단과 맞는 줄이라도 적는다 — 동기화가 기수를 못 정한다)
 
-var CHK_VERSION = 37;   // 머리말의 '핵심 변경' 과 같이 올린다
+var CHK_VERSION = 38;   // 머리말의 '핵심 변경' 과 같이 올린다
 
 var CHK_REPORT_TAB = '과제ID점검';
 
@@ -62,9 +68,10 @@ function plcCheckHomeworkIds() {
     (byPhone[m[2]] = byPhone[m[2]] || []).push(m[1]);
   }
 
-  // 이 기수가 시작한 달의 1일 — 그 전에 낸 것은 지난 기수 제출로 본다
-  // (동기화의 '과제 기준일' 과 같은 기준)
-  var boundary = chkCohortStart_(rv[layout.headerRow]);
+  // 첫 수업 7일 전 — 그 전에 낸 것은 지난 기수 제출로 본다 (동기화의 '과제 기준일' 과 같은 기준)
+  // 날짜 대신 '3기' 처럼 적어 둔 것은 지금 기수 번호와 견준다
+  var now = htaLoadRosters_(ss);
+  var boundary = now.from;
 
   // --- 과제 탭 --------------------------------------------------------------
   var hw = ss.getSheetByName(HTA_TAB_HOMEWORK);
@@ -103,9 +110,9 @@ function plcCheckHomeworkIds() {
       if (near.length) {
         kind = '이름 한 글자 차이';
         hint = '명단은 ' + near.map(function (n) { return n + phone; }).join(' / ');
-      } else if (when.kind === 'date' && boundary && when.iso < boundary) {
+      } else if (cols.time !== -1 && htaIsPastWork_(hv[h][cols.time], boundary, now.nowNo)) {
         kind = '지난 기수 제출';
-        hint = boundary + ' 전에 냄';
+        hint = when.kind === 'date' ? boundary + ' 전에 냄' : when.raw + '에 냄';
       } else {
         kind = '명단에 없음';
         hint = mm ? '' : '아이디 꼴이 아닙니다 (이름+전화 뒷 4자리)';
@@ -120,33 +127,6 @@ function plcCheckHomeworkIds() {
   rows.sort(function (a, b) { return (order[a[0]] - order[b[0]]) || (a[1] - b[1]); });
 
   chkWriteReport_(ss, tz, rows, okCount, boundary);
-}
-
-/**
- * 이 기수의 첫 수업이 든 달의 1일 ('2026-08-01'). 모르면 ''.
- * 머리글에는 연도가 없다. 일정 전체를 작년 · 올해 · 내년에 놓아 보고 오늘과 가장 가까운 쪽을 쓴다
- * (archiveAttendance.js 의 arcLatestSession_ 과 같은 규칙). 안에서 12월 → 1월이면 거기서부터 다음 해다.
- */
-function chkCohortStart_(headerRow) {
-  var today = new Date(), days = [];
-  for (var c = 0; c < headerRow.length; c++) {
-    var v = headerRow[c];
-    var m = v instanceof Date ? [0, v.getMonth() + 1, v.getDate()] : String(v || '').trim().match(/^(\d{1,2})[\/.\-](\d{1,2})$/);
-    if (m) days.push([Number(m[1]), Number(m[2])]);
-  }
-  if (!days.length) return '';
-  var best = null;
-  [today.getFullYear(), today.getFullYear() - 1, today.getFullYear() + 1].forEach(function (first) {
-    var y = first, prev = 0, last = null;
-    days.forEach(function (d) {
-      if (prev - d[0] > 6) y++;
-      prev = d[0];
-      last = new Date(y, d[0] - 1, d[1]);
-    });
-    var away = Math.max(0, new Date(first, days[0][0] - 1, days[0][1]) - today, today - last);
-    if (!best || away < best.away) best = { away: away, year: first };
-  });
-  return best.year + '-' + ('0' + days[0][0]).slice(-2) + '-01';
 }
 
 /**

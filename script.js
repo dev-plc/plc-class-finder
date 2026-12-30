@@ -1,5 +1,5 @@
 // 데이터 계층 (Phase A: GAS, Phase C: Supabase 예정)
-import { adminSignIn } from './scripts/admin-auth.js?v=153';
+import { adminSignIn } from './scripts/admin-auth.js?v=154';
 import {
     ensureLoaded,
     refresh,
@@ -12,6 +12,7 @@ import {
     isAnnouncementRoomName,
     getKimbapDetail,
     getHomeworkList,
+    getWeekHomework,
     getMakeupDetail,
     splitLinks,
     getCompletionOutlook,
@@ -32,19 +33,21 @@ import {
     getHostTeams,
     hasKimbap,
     MODULE_VERSION,
-} from './scripts/members-data.js?v=153';
-import { registerServiceWorker } from './scripts/sw-update.js?v=153';
-import { createOnsiteGuests } from './scripts/onsite.js?v=153';
-import { createKimbapTutor } from './scripts/kimbap.js?v=153';
+} from './scripts/members-data.js?v=154';
+import { registerServiceWorker } from './scripts/sw-update.js?v=154';
+import { createOnsiteGuests } from './scripts/onsite.js?v=154';
+import { createKimbapTutor } from './scripts/kimbap.js?v=154';
 // 조별 전체 출석표. 관리자 화면과 같은 코드를 쓴다 —
 // 한때 admin.js 가 세션명 정규화를 자기 이름으로 한 벌 더 갖고 있었다.
 import {
     normalizeSessionKey,
     homeworkForSession,
+    homeworkCountText,
+    pastCohortOf,
     classifyStatus,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=153';
+} from './scripts/attendance-matrix.js?v=154';
 
 // 어느 버전이 돌고 있는지 한눈에. 캐시가 옛 파일을 내주면 여기서 바로 드러난다.
 // 손으로 적지 않는다 — v62 에 멈춰 있는 걸 v72 에서야 발견했다.
@@ -521,7 +524,7 @@ function renderMyStatus(member) {
     `;
     if (pending.length > 0) {
         const memberId = member.id || (String(member.name || '') + String(member.phone || ''));
-        const homeworkList = getHomeworkList(memberId);
+        const homeworkList = getWeekHomework(memberId);
         const sessions = getSessions();
         // 최근 4회만 펴 두고 나머지는 접는다 (최근 것이 먼저 눈에 들어와야 한다).
         makeExpandable(el.querySelector('.hw-todo-list'), pending,
@@ -668,7 +671,8 @@ function renderStatusDetail(member) {
 
     const memberId = member.id || (String(member.name || '') + String(member.phone || ''));
     const kimbapDetail = getKimbapDetail(memberId);
-    const homeworkList = getHomeworkList(memberId);
+    const homeworkList = getHomeworkList(memberId);   // 아래 '제출 내역' 목록
+    const weekHomework = getWeekHomework(memberId);   // 출결 칸의 📝
 
     // 세션 목록은 DB(sessions 테이블)에서 온다.
     // label_norm·is_class 가 이미 정해져 있어 추론이 필요 없다.
@@ -709,7 +713,7 @@ function renderStatusDetail(member) {
                 else if (s.cls === 'absent' || s.cls === 'empty') classAbsent++;
             }
 
-            const hw = sessionName ? homeworkForSession(homeworkList, sessionName) : [];
+            const hw = sessionName ? homeworkForSession(weekHomework, sessionName) : [];
             if (kimbapApplied) kimbapAppliedCount++;
             if (hw.length) homeworkSubmittedCount++;
 
@@ -740,7 +744,8 @@ function renderStatusDetail(member) {
                 const links = hw.flatMap(h => splitLinks(h.url));
                 const linkAttr = links.length ? `data-hw-url="${encodeURI(links[0])}"` : '';
                 const more = links.length > 1 ? ` · ${links.length}건 중 첫 번째 (전부는 아래 목록에)` : '';
-                badges.push(`<span class="badge-homework" title="과제 제출: ${hw.map(h => h.type).join(', ')}${more}" ${linkAttr}>📝</span>`);
+                const past = pastCohortOf(hw);
+                badges.push(`<span class="badge-homework" title="${past ? past + '에 낸 과제' : '과제 제출'}: ${hw.map(h => h.type).join(', ')}${more}" ${linkAttr}>📝${past ? `<small>${past}</small>` : ''}</span>`);
             }
 
             // '나눔2' 처럼 번호가 붙을 수 있다 (한 기수에 나눔이 두 번)
@@ -876,14 +881,15 @@ function renderStatusDetail(member) {
 
             noteEl.className = 'note-status homework-list';
             noteEl.innerHTML = `
-                <div style="font-weight:700; margin-bottom:6px;">총 ${homeworkList.length}건 제출</div>
+                <div style="font-weight:700; margin-bottom:6px;">${homeworkCountText(homeworkList)}</div>
                 <div id="homeworkRows"></div>
             `;
             makeExpandable(
                 document.getElementById('homeworkRows'),
                 sortedEntries,
                 ([sess, subs]) => {
-                    const types = [...new Set(subs.map(s => s.type).filter(Boolean))];
+                    const types = [...new Set(subs.filter(s => s.type)
+                        .map(s => s.type + (s.cohort ? ` <span class="hw-cohort">${s.cohort}</span>` : '')))];
                     // 한 강에 제출이 여럿일 수 있고, 제출 하나에 파일이 둘일 수도 있다.
                     // 둘 다 펼쳐서 링크 하나에 버튼 하나. 두 개 이상이면 번호를 붙인다.
                     const urls = subs.flatMap(s => splitLinks(s.url));
@@ -1442,7 +1448,7 @@ function initEventListeners() {
                 // ?x=1 처럼 고정값을 쓰면 안 된다 — 그 주소도 곧 캐시된다.
                 // 배포마다 숫자가 바뀌어야 매번 새 주소가 된다.
                 // (아래 ?v= 는 버전 올릴 때 나머지와 함께 자동으로 바뀐다)
-                window.location.href = 'admin.html?v=153';
+                window.location.href = 'admin.html?v=154';
             } else if (errorElement) {
                 errorElement.style.display = 'block';
                 errorElement.textContent = message;

@@ -1,5 +1,5 @@
 // 데이터 계층. 백엔드(Supabase)는 이 모듈 안에만 있다.
-import { adminDb, adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=153';
+import { adminDb, adminSignOut, hasAdminSession, verifyAdmin } from './scripts/admin-auth.js?v=154';
 import {
     ensureLoaded,
     getMembers,
@@ -13,6 +13,7 @@ import {
     refresh,
     getKimbapDetail,
     getHomeworkList,
+    getWeekHomework,
     splitLinks,
     getProgress,
     getCompletionOutlook,
@@ -22,20 +23,22 @@ import {
     isTutorRole,
     getOnsite,
     getOnsiteGuests,
-} from './scripts/members-data.js?v=153';
-import { matches as hangulMatches } from './scripts/hangul.js?v=153';
-import { registerServiceWorker } from './scripts/sw-update.js?v=153';
-import { createOnsiteAdmin } from './scripts/onsite.js?v=153';
-import { createKimbapAdmin } from './scripts/kimbap.js?v=153';
-import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=153';
+} from './scripts/members-data.js?v=154';
+import { matches as hangulMatches } from './scripts/hangul.js?v=154';
+import { registerServiceWorker } from './scripts/sw-update.js?v=154';
+import { createOnsiteAdmin } from './scripts/onsite.js?v=154';
+import { createKimbapAdmin } from './scripts/kimbap.js?v=154';
+import { sbPostGas, sbSelect, sbSelectAll } from './scripts/supabase-config.js?v=154';
 // 조별 전체 출석표. 튜터 화면(script.js)과 같은 코드를 쓴다 —
 // 세션명 정규화를 여기서 prNormalizeSession 이라는 이름으로 한 벌 더 갖고 있었다.
 import {
     normalizeSessionKey as prNormalizeSession,
     homeworkSessionKey,
+    homeworkCountText,
+    pastCohortOf,
     renderTeamMatrix,
     renderMatrixFold,
-} from './scripts/attendance-matrix.js?v=153';
+} from './scripts/attendance-matrix.js?v=154';
 
 // 로그인 확인. 세션이 없으면 바로 내보내고, 있으면 아직 관리자인지 서버에 묻는다.
 // 연결이 안 돼 모를 때(unknown)는 내보내지 않는다 — 잠깐 끊긴 것으로 작업을 잃게 하지 않는다.
@@ -991,12 +994,11 @@ function openMemberDetail(member) {
 
     // 그 주차에 과제를 냈나 · 김밥을 신청했나
     const kbMap = getKimbapDetail(member.id) || {};
-    const hwSet = new Set((getHomeworkList(member.id) || [])
-        .map(h => homeworkSessionKey(h)).filter(Boolean));
+    const weekHw = getWeekHomework(member.id);
     const marksOf = (sx) => {
         const norm = prNormalizeSession(sx.label_norm || '');
         return {
-            hw: hwSet.has(norm),
+            hw: weekHw.filter(h => homeworkSessionKey(h) === norm),
             kb: kbMap[sx.label_norm]?.applied === 1,
         };
     };
@@ -1033,7 +1035,8 @@ function openMemberDetail(member) {
 
     const attGrid = mdFoldable(cells, MD_KEEP, ({ sx, v, hw, kb }) => {
         const m = v === null ? null : (MD_MARK[v] || MD_MARK['']);
-        const marks = (hw ? '<span title="과제 제출">📝</span>' : '')
+        const past = pastCohortOf(hw);
+        const marks = (hw.length ? `<span title="${past ? past + '에 낸 과제' : '과제 제출'}">📝${past ? `<small>${past}</small>` : ''}</span>` : '')
                     + (kb ? '<span title="김밥 신청">🍙</span>' : '');
         return `<div class="md-cell ${m ? 's-' + m.cls : 'is-soon'}">
             <span class="md-cell-date">${escapeHtml(sx.label)}</span>
@@ -1076,7 +1079,8 @@ function openMemberDetail(member) {
         const hit = getSessions().find(x => prNormalizeSession(x.label_norm || '') === target);
         return hit ? hit.session_date : '';
     };
-    const hwRows = hw.map(h => ({ ...h, when: h.submittedAt || dateOf(homeworkSessionKey(h)) }))
+    // 낸 날을 모르면 그 강의 날짜로 대신하는데, 지난 기수 것에 이번 기수 날짜를 붙이면 안 된다
+    const hwRows = hw.map(h => ({ ...h, when: h.submittedAt || (h.cohort ? '' : dateOf(homeworkSessionKey(h))) }))
         .sort((a, b) => String(b.when).localeCompare(String(a.when)));
 
     mdTitle.textContent =
@@ -1093,11 +1097,11 @@ function openMemberDetail(member) {
                         `<div class="md-row"><span class="md-row-key">${escapeHtml(r.name)}</span>
                          <span class="md-row-when">${escapeHtml(r.date)}</span></div>`, '개')}</div>`
                     : '')
-      + mdSection('📝', '', hwRows.length ? `총 ${hwRows.length}건 제출` : '제출 내역 없음',
+      + mdSection('📝', '', hwRows.length ? homeworkCountText(hwRows) : '제출 내역 없음',
                   hwRows.length
                     ? `<div class="md-rows">${mdFoldable(hwRows, MD_HW_KEEP, r =>
                         `<div class="md-row"><span class="md-row-key">${escapeHtml(r.session || '(미기재)')}</span>
-                         <span class="md-row-type">${escapeHtml(r.type || '')}</span>
+                         <span class="md-row-type">${escapeHtml(r.type || '')}${r.cohort ? ` <span class="hw-cohort">${escapeHtml(r.cohort)}</span>` : ''}</span>
                          <span class="md-row-when">${escapeHtml(String(r.when).slice(0, 10))}</span>
                          ${mdLinks(r.url)}
                          </div>`, '개')}</div>`
@@ -1994,7 +1998,7 @@ function renderPrintPreview() {
         const rows = members.map((m, i) => {
             const id = m.id || (String(m.name || '') + String(m.phone || ''));
             const kb = session.label_norm ? getKimbapDetail(id)[session.label_norm] : null;
-            const hw = getHomeworkList(id).some(h => homeworkSessionKey(h) === sessionKey);
+            const hw = getWeekHomework(id).filter(h => homeworkSessionKey(h) === sessionKey);
             // 역할은 이름 아래 줄에. 옆에 붙이면 이름 칸이 길어지고,
             // 튜터가 누구인지 세로로 훑을 때 눈에 안 들어온다.
             const role = m.role && m.role !== '조원'
@@ -2006,7 +2010,7 @@ function renderPrintPreview() {
                         <span class="pr-name-line">${escapeHtml(m.name)}<span class="pr-phone">${escapeHtml(m.phone)}</span></span>${role}
                     </td>
                     <td class="pr-c-mark pr-blank"></td>
-                    ${cols.homework ? `<td class="pr-c-mark">${hw ? '✓' : ''}</td>` : ''}
+                    ${cols.homework ? `<td class="pr-c-mark">${hw.length ? pastCohortOf(hw) || '✓' : ''}</td>` : ''}
                     ${cols.status ? `<td class="pr-c-mark">${kb?.applied === 1 ? 'O' : ''}</td>` : ''}
                     ${cols.kimbap ? '<td class="pr-c-mark pr-c-wide pr-c-kbapply pr-blank"></td>' : ''}
                     ${cols.memo ? `<td class="pr-c-memo pr-blank">${i === tutorAt ? `<div class="pr-memo-box">${printed(onTutor)}</div>` : ''}</td>` : ''}
@@ -2014,7 +2018,7 @@ function renderPrintPreview() {
         }).join('') + guests.map(m => {
             const id = m.id || (String(m.name || '') + String(m.phone || ''));
             const kb = session.label_norm ? getKimbapDetail(id)[session.label_norm] : null;
-            const hw = getHomeworkList(id).some(h => homeworkSessionKey(h) === sessionKey);
+            const hw = getWeekHomework(id).filter(h => homeworkSessionKey(h) === sessionKey);
             return `
                 <tr class="pr-guest">
                     <td class="pr-c-no"></td>
@@ -2022,7 +2026,7 @@ function renderPrintPreview() {
                         <span class="pr-name-line">${escapeHtml(m.name)}<span class="pr-phone">${escapeHtml(m.phone)}</span></span><span class="pr-role">온라인 · ${escapeHtml(m.team)}</span>
                     </td>
                     <td class="pr-c-mark pr-blank"></td>
-                    ${cols.homework ? `<td class="pr-c-mark">${hw ? '✓' : ''}</td>` : ''}
+                    ${cols.homework ? `<td class="pr-c-mark">${hw.length ? pastCohortOf(hw) || '✓' : ''}</td>` : ''}
                     ${cols.status ? `<td class="pr-c-mark">${kb?.applied === 1 ? 'O' : ''}</td>` : ''}
                     ${cols.kimbap ? '<td class="pr-c-mark pr-c-wide pr-c-kbapply pr-blank"></td>' : ''}
                     ${cols.memo ? '<td class="pr-c-memo pr-blank"><div class="pr-memo-box"><div class="pr-memo-print">온라인에서 오신 분</div></div></td>' : ''}
@@ -2269,9 +2273,9 @@ function abRows() {
         // ◎ 만 보고는 못 가린다 — 지난 기수 이수분도 ◎ 라서, ◎ 를 전부 대체로
         // 세면 이월자가 결석자 명단에 통째로 올라온다. 과제 제출 기록이 있어야
         // 이번 기수에 빠지고 메운 사람이다.
-        const hwKeys = new Set(
-            getHomeworkList(m.id || (String(m.name || '') + String(m.phone || '')))
-                .map(h => homeworkSessionKey(h)).filter(Boolean));
+        const weekHw = getWeekHomework(m.id || (String(m.name || '') + String(m.phone || '')));
+        const hwKeys = new Set(weekHw.map(h => homeworkSessionKey(h)).filter(Boolean));
+        const hwNow = new Set(weekHw.filter(h => !h.cohort).map(h => homeworkSessionKey(h)));
 
         // 한 주차의 상태: 'absent' 순수 결석 · 'makeup' 대체됨 · '' 그 외
         //
@@ -2280,13 +2284,15 @@ function abRows() {
         //
         // ◎ 는 지난 기수 이수 이월이라 결석이 아니다. 다만 값을 나누기 전에
         // 대체분을 ◎ 로 적어 둔 것이 남아 있어, 옮기기가 끝날 때까지는
-        // 제출 기록이 있는 ◎ 도 대체로 세어 준다.
+        // 제출 기록이 있는 ◎ 도 대체로 세어 준다. 단 **이번 기수에 낸 것만** —
+        // 지난 기수에 과제로 이수한 주차도 ◎ 로 넘어오므로, 지난 기수 과제까지 세면
+        // 이어 듣는 분이 이수한 주차마다 결석자 명단에 오른다.
         const missedKind = (s) => {
             const key = getSessionKey(s.session_date);
             const v = normStatus(key ? m[key] : '');
             const paid = hwKeys.has(prNormalizeSession(s.label_norm || ''));
             if (v === 'X' || v === '과제') return paid ? 'makeup' : 'absent';
-            if (v === '◎') return paid ? 'makeup' : '';   // 옛 데이터 대비
+            if (v === '◎') return hwNow.has(prNormalizeSession(s.label_norm || '')) ? 'makeup' : '';   // 옛 데이터 대비
             return '';
         };
 

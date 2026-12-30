@@ -110,7 +110,7 @@ scripts/
   gas/                  Apps Script 원본 (doGet.js · dbPull.js)
 
 supabase/
-  schema.sql · views.sql · rpc_attendance.sql
+  schema.sql · cohort_results.sql · views.sql · rpc_attendance.sql  (이 순서로. views.sql 이 기수 결과를 본다)
   fix_*.sql             사고 복구 기록
 
 .github/workflows/

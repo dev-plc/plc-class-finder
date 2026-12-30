@@ -15,7 +15,7 @@ on:
         required: false
         default: false
       homework_since:
-        description: '과제 기준일 YYYY-MM-DD (비우면 지난 기수 마지막 강의). 이 날짜 뒤 제출만 이 기수 것으로 본다'
+        description: '과제 기준일 YYYY-MM-DD (비우면 첫 수업 7일 전부터). 이 날짜 뒤에 낸 것을 이 기수 것으로 적는다'
         required: false
         default: ''
       import_attendance:

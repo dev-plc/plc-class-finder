@@ -12,9 +12,9 @@
 import {
     getSessions,
     getKimbapDetail,
-    getHomeworkList,
+    getWeekHomework,
     getCompletionOutlook,
-} from './members-data.js?v=153';
+} from './members-data.js?v=154';
 
 // ============================================================================
 // 세션명 정규화
@@ -61,6 +61,22 @@ export function homeworkForSession(homeworkList, sessionName) {
     if (!homeworkList?.length || !sessionName) return [];
     const target = normalizeSessionKey(sessionName);
     return homeworkList.filter(hw => homeworkSessionKey(hw) === target);
+}
+
+// 그 주차의 과제가 지난 기수에 낸 것뿐이면 어느 기수 것인지 (' 3기' 표시). 이번 기수에 낸 것이 있으면 ''
+export function pastCohortOf(hw) {
+    if (!hw.length || hw.some(h => !h.cohort)) return '';
+    return hw.map(h => h.cohort).sort((a, b) => parseInt(b, 10) - parseInt(a, 10))[0];
+}
+function pastCohortTag(hw) {
+    const c = pastCohortOf(hw);
+    return c ? `<small>${c}</small>` : '';
+}
+
+// '총 14건 제출 (지난 기수 12건)' — 사용자 화면과 관리자 화면이 같은 말을 쓴다
+export function homeworkCountText(list) {
+    const past = list.filter(h => h.cohort).length;
+    return `총 ${list.length}건 제출${past ? ` (지난 기수 ${past}건)` : ''}`;
 }
 
 // ============================================================================
@@ -162,7 +178,7 @@ export function renderTeamMatrix(scrollEl, teamName, members, { expanded = false
     const bodyRows = sorted.map(m => {
         const id = m.id || (String(m.name || '') + String(m.phone || ''));
         const kimbapDetail = getKimbapDetail(id);
-        const homeworkList = getHomeworkList(id);
+        const homeworkList = getWeekHomework(id);
 
         const cells = cols.map(c => {
             const s = classifyStatus(m[c.mmdd], c.isFuture);
@@ -170,7 +186,7 @@ export function renderTeamMatrix(scrollEl, teamName, members, { expanded = false
             const hw = c.name ? homeworkForSession(homeworkList, c.name) : [];
             const badges = [];
             if (kb?.applied === 1) badges.push('🍙');
-            if (hw.length) badges.push('📝');
+            if (hw.length) badges.push('📝' + pastCohortTag(hw));
             return `
                 <td class="mx-cell ${s.cls} ${c.isClass ? '' : 'non-class'}"
                     title="${m.name} · ${c.mmdd}${c.name ? ' ' + c.name : ''} · ${s.title}">
