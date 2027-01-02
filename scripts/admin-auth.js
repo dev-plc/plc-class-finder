@@ -4,7 +4,7 @@
 // 관리자인지는 DB 의 is_admin() 이 정한다 (supabase/admin_auth.sql). 무엇을 막으려면 서버 쪽이 그것을 봐야 한다.
 //
 // 계정 · 비밀번호는 Supabase 대시보드(Authentication → Users)에만 있다. 코드 · 문서 · 채팅에 적지 않는다.
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js?v=155';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js?v=156';
 
 const AUTH = `${SUPABASE_URL}/auth/v1`;
 const SESSION_KEY = 'plc_admin_session_v1';     // sessionStorage — 탭을 닫으면 로그아웃

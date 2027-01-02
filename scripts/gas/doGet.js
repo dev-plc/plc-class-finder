@@ -10,6 +10,14 @@
 //    승인 창을 띄울 자리가 없고, 권한이 없으면 조용히 실패한다.
 //    승인 → 재배포 순서를 지킬 것.
 //
+// 핵심 변경 (v47): 저장할 때 다른 분의 값이 밀리거나 빠지지 않게
+//   - 김밥: 시트에서 뺀 분이 앱 화면에 아직 남아 있어도(다음 동기화 전) 그 조는 '낸 조' 로 적힌다.
+//     전에는 그 한 분 때문에 제출 기록이 안 남아 ⟳ 뒤에 다시 저장해야 했다. 그분의 신청을 바꾸려던
+//     것이면 말없이 넘기지 않고 저장하지 못했다고 돌려준다 (failed 의 gone).
+//   - 출석: 주차 열을 통째로 다시 쓰지 않고 바뀐 칸에만 쓴다. 쓰기 직전에 ID 열을 다시 읽어
+//     그 사이 줄이 밀렸으면(행 삽입 · 정렬) 새 자리를 찾는다. 계속 움직이면 쓰지 않고 멈춘다.
+//   - 온라인 → 현장: 출석부에 쓰기 직전에 그 줄이 아직 그분 줄인지 본다.
+//
 // 핵심 변경 (v46): 시트 메뉴에서 새 기수를 시작한다 (GitHub 을 열지 않는다)
 //   - 시트 메뉴 'PLC → 기수 전환 → 4. 앱을 새 기수로 바꾸기' (switchCohort.js v53) 가 action "sync" 에 번호(ticket)를
 //     붙여 부르면, 그 번호로 시트에 남겨 둔 요청서를 읽어 기수 · 활성 지정 · 기수 검사 건너뛰기를 켜고 돌린다.
@@ -212,7 +220,7 @@
 // ---------------------------------------------------------------------------
 // 웹앱 코드 버전 — doGet · doPost 응답의 version, plcAuthorize 첫 줄.
 // 예전에는 두 함수 안에 따로 적혀 있어 한쪽만 올리는 일이 있었다. 여기 한 곳만 고친다.
-var PLC_GAS_VERSION = 46;   // 시트 메뉴에서 새 기수를 시작한다
+var PLC_GAS_VERSION = 47;   // 시트 메뉴에서 새 기수를 시작한다
 
 var SHEET_ID = "12fuduQjWE00i3-t9vYe7eh0TEoQ9tsX2hb1TQzxmDQM";
 
@@ -1037,12 +1045,19 @@ function plcKimbapSave_(postData) {
       var key = plcNormalizeId_(String((en || {}).name || "") + String((en || {}).phone || ""));
       if (!key || seenId[key]) return;
       seenId[key] = true;
-      if (!rawId[key]) { out.failed.push({ id: key, message: "출석부에 없는 사람입니다" }); return; }
       var want = {};
       base.forEach(function (w) {
         if (open && open.indexOf(w.iso) === -1) return;
         if (en.weeks && typeof en.weeks[w.iso] === "boolean") want[w.iso] = en.weeks[w.iso];
       });
+      // 시트에서 뺐는데 앱 화면에는 아직 있는 분. 바꿀 것이 없으면 지나가고, 있었으면 못 했다고 말한다 —
+      // 뺀 것이 아니라 시트에서 이름 · 번호를 고친 분일 수 있다.
+      if (!rawId[key]) {
+        if (Object.keys(want).length || entries.length === 1) {
+          out.failed.push({ id: key, gone: true, message: "시트 출석부에 없는 분이라 저장하지 않았습니다 (빠졌거나 이름이 바뀐 분)" });
+        }
+        return;
+      }
       var plan = plcKbPlan_(byId[plcKbKey_(rawId[key])] || [], want, weeks, mon);
       if (plan.error) { out.failed.push({ id: key, message: plan.error }); return; }
       plan.writes.forEach(function (w) { w.id = rawId[key]; out.writes.push(w); });
@@ -1097,7 +1112,8 @@ function plcKimbapSave_(postData) {
     });
     plcSbRpc_("set_kimbap_batch", {
       p_month: month + "-01", p_entries: payload,
-      p_team: postData.team && !failed.length ? String(postData.team) : null
+      // 출석부에서 빠진 분(gone)은 다시 내도 똑같다. 그분 때문에 조 전체가 '안 낸 조' 로 남지 않게 한다
+      p_team: postData.team && people.length && failed.every(function (f) { return f.gone; }) ? String(postData.team) : null
     }, admin ? postData.token : null);
   } catch (dbErr) {
     dbError = dbErr.message;
@@ -1272,6 +1288,9 @@ function plcOnsiteSave_(postData) {
       p.attWas = null;
     }
     if (put === null) return;
+    if (plcNormalizeId_(roster.getRange(p.who.row + 1, idCol + 1).getValue()) !== p.id) {
+      throw new Error("출석부의 줄이 지금 바뀌는 중입니다. 잠시 뒤 다시 저장해 주세요.");
+    }
     var target = roster.getRange(p.who.row + 1, order[day] + 1);
     target.setValue(put);
     if (cur === PLC_CARRY || put === PLC_CARRY) target.setNote(plcCarryNote_(target.getNote(), put === "O"));
@@ -1372,9 +1391,8 @@ function doPost(e) {
     return fail(probe && probe.action ? probeErr.message : "요청을 읽지 못했습니다: " + probeErr.message);
   }
 
-  // 컬럼을 통째로 읽어 메모리에서 고치고 다시 쓴다.
-  // 두 튜터가 같은 시각에 저장하면 나중 사람이 먼저 사람의 변경을 덮어쓰고,
-  // 오류도 나지 않아 사라진 줄도 모른다. 그래서 잠근다.
+  // 시트를 읽고 정한 뒤에 쓴다. 두 튜터가 같은 시각에 저장하면 나중 사람이 먼저 사람의
+  // 변경을 모른 채 쓰고, 오류도 나지 않아 사라진 줄도 모른다. 그래서 잠근다.
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) {
     return fail("다른 저장이 진행 중입니다. 잠시 뒤 다시 시도해 주세요.");
@@ -1452,79 +1470,103 @@ function doPost(e) {
     if (lastRow <= headerRow) return fail("데이터 행이 없습니다.");
 
     // ── 1) 시트에 쓴다 (원본)
-    var rowCount = lastRow - headerRow;
-    var idValues = sheet.getRange(headerRow + 1, idCol, rowCount, 1).getValues();
-    var idToRow = {};
-    for (var i = 0; i < idValues.length; i++) {
-      var key = plcNormalizeId_(idValues[i][0]);
-      if (key) idToRow[key] = headerRow + 1 + i;
-    }
+    var first = headerRow + 1;
+    var read = function () {
+      var n = Math.max(sheet.getLastRow() - headerRow, 1);
+      return { head: plcHeaderKey_(sheet.getRange(headerRow, attendanceCol).getValue(), tz),
+               ids: sheet.getRange(first, idCol, n, 1).getValues().map(function (r) { return plcNormalizeId_(r[0]); }),
+               values: sheet.getRange(first, attendanceCol, n, 1).getValues() };
+    };
 
-    var colValues = sheet.getRange(headerRow + 1, attendanceCol, rowCount, 1).getValues();
-    var updated = 0;
-    var notFound = [];
-    var wrote = [];       // DB 로 넘길 목록
-    var kept = [];        // 시트의 ◎ · 과제 · - 라 두었다 [{ id, current, restored? }]
-    var carryNotes = [];  // ◎ ↔ O 로 바뀌어 메모를 고칠 칸 [{ row, on }]
-    var colNotes = null;  // 그 주차 열의 메모 — O 를 거두는 저장이 있을 때만 읽는다
-    var changed = [];     // 앱이 본 값과 시트가 달라 두었다 [{ id, current }]
-    for (var j = 0; j < entries.length; j++) {
-      var en = entries[j] || {};
-      var targetId = plcNormalizeId_(String(en.name || "") + String(en.phone || ""));
-      var rowNum = idToRow[targetId];
-      if (!rowNum) { notFound.push(targetId); continue; }
+    var decide = function (now) {
+      var out = {
+        updated: 0, notFound: [],
+        wrote: [],       // DB 로 넘길 목록
+        kept: [],        // 시트의 ◎ · 과제 · - 라 두었다 [{ id, current, restored? }]
+        carryNotes: [],  // ◎ ↔ O 로 바뀌어 메모를 고칠 칸 [{ row, on }]
+        changed: [],     // 앱이 본 값과 시트가 달라 두었다 [{ id, current }]
+        cells: [],       // 쓸 칸 [{ row, value }]
+        found: []        // 이 저장에 든 사람의 줄 (0 부터)
+      };
+      var idToRow = {};
+      now.ids.forEach(function (k, i) { if (k) idToRow[k] = first + i; });
+      var colNotes = null;  // 그 주차 열의 메모 — O 를 거두는 저장이 있을 때만 읽는다
+      var put = function (rowNum, was, value) { if (was !== value) out.cells.push({ row: rowNum, value: value }); };
 
-      var cell = colValues[rowNum - (headerRow + 1)][0];
-      var current = cell instanceof Date ? Utilities.formatDate(cell, tz, "yyyy-MM-dd")
-                                         : String(cell == null ? "" : cell).trim().toUpperCase();
+      for (var j = 0; j < entries.length; j++) {
+        var en = entries[j] || {};
+        var targetId = plcNormalizeId_(String(en.name || "") + String(en.phone || ""));
+        var rowNum = idToRow[targetId];
+        if (!rowNum) { out.notFound.push(targetId); continue; }
+        out.found.push(rowNum - first);
 
-      // ◎ 인 사람이 왔다 — O 로 바꾼다 (v41). 앱이 ◎ 를 보고 누른 것일 때만이다.
-      // 화면에 다른 값이 떠 있었다면 이수자인 줄 모르고 누른 것이라, 아래에서 지키고 돌려준다.
-      var came = current === PLC_CARRY && en.status === "O" && String(en.seen == null ? "" : en.seen).trim() === PLC_CARRY;
+        var cell = now.values[rowNum - first][0];
+        var current = cell instanceof Date ? Utilities.formatDate(cell, tz, "yyyy-MM-dd")
+                                           : String(cell == null ? "" : cell).trim().toUpperCase();
 
-      // ◎ · 과제 · - 는 앱이 덮지 않는다. 앱 화면에서도 막지만, 앱은 최대
-      // 10분 늦은 DB 를 보므로 방금 시트에 적힌 ◎ 를 모를 수 있다. 실제로 그렇게
-      // 이수자가 결석으로 저장된 일이 있었다. 여기서 한 번 더 막는다.
-      if (!came && PLC_LOCKED_STATUS.hasOwnProperty(current) && current !== en.status) {
-        kept.push({ id: targetId, current: current });
-        continue;
-      }
-      // seen — 저장할 때 앱 화면에 떠 있던 값 (v35, DGfinder v32).
-      // 시트가 그 사이 바뀌었으면(손으로 넣은 O 등) 덮지 않는다. 앱은 DB 를 읽고
-      // DB 는 시트보다 최대 10분 늦다 — 그 틈에 시트의 O 가 앱의 X 로 말없이 덮였다.
-      // seen 을 안 보내는 옛 화면은 예전처럼 쓴다. 보내려는 값이 이미 시트에 있으면 쓴다.
-      if (en.seen !== undefined && en.seen !== null) {
-        var seen = String(en.seen).trim().toUpperCase();
-        if (current !== seen && current !== en.status) {
-          changed.push({ id: targetId, current: current });
+        // ◎ 인 사람이 왔다 — O 로 바꾼다 (v41). 앱이 ◎ 를 보고 누른 것일 때만이다.
+        // 화면에 다른 값이 떠 있었다면 이수자인 줄 모르고 누른 것이라, 아래에서 지키고 돌려준다.
+        var came = current === PLC_CARRY && en.status === "O" && String(en.seen == null ? "" : en.seen).trim() === PLC_CARRY;
+
+        // ◎ · 과제 · - 는 앱이 덮지 않는다. 앱 화면에서도 막지만, 앱은 최대
+        // 10분 늦은 DB 를 보므로 방금 시트에 적힌 ◎ 를 모를 수 있다. 실제로 그렇게
+        // 이수자가 결석으로 저장된 일이 있었다. 여기서 한 번 더 막는다.
+        if (!came && PLC_LOCKED_STATUS.hasOwnProperty(current) && current !== en.status) {
+          out.kept.push({ id: targetId, current: current });
           continue;
         }
-      }
-
-      // 앱이 ◎ 에서 바꾼 O 를 거둔다 (잘못 눌렀다 · 결석이었다) — 결석이 아니라 ◎ 로 되돌린다 (v41)
-      if (current === "O" && en.status !== "O") {
-        if (!colNotes) colNotes = sheet.getRange(headerRow + 1, attendanceCol, rowCount, 1).getNotes();
-        if (String(colNotes[rowNum - (headerRow + 1)][0]).indexOf(PLC_CARRY_MARK) !== -1) {
-          colValues[rowNum - (headerRow + 1)][0] = PLC_CARRY;
-          carryNotes.push({ row: rowNum, on: false });
-          kept.push({ id: targetId, current: PLC_CARRY, restored: true });
-          continue;
+        // seen — 저장할 때 앱 화면에 떠 있던 값 (v35, DGfinder v32).
+        // 시트가 그 사이 바뀌었으면(손으로 넣은 O 등) 덮지 않는다. 앱은 DB 를 읽고
+        // DB 는 시트보다 최대 10분 늦다 — 그 틈에 시트의 O 가 앱의 X 로 말없이 덮였다.
+        // seen 을 안 보내는 옛 화면은 예전처럼 쓴다. 보내려는 값이 이미 시트에 있으면 쓴다.
+        if (en.seen !== undefined && en.seen !== null) {
+          var seen = String(en.seen).trim().toUpperCase();
+          if (current !== seen && current !== en.status) {
+            out.changed.push({ id: targetId, current: current });
+            continue;
+          }
         }
+
+        // 앱이 ◎ 에서 바꾼 O 를 거둔다 (잘못 눌렀다 · 결석이었다) — 결석이 아니라 ◎ 로 되돌린다 (v41)
+        if (current === "O" && en.status !== "O") {
+          if (!colNotes) colNotes = sheet.getRange(first, attendanceCol, now.ids.length, 1).getNotes();
+          if (String(colNotes[rowNum - first][0]).indexOf(PLC_CARRY_MARK) !== -1) {
+            put(rowNum, cell, PLC_CARRY);
+            out.carryNotes.push({ row: rowNum, on: false });
+            out.kept.push({ id: targetId, current: PLC_CARRY, restored: true });
+            continue;
+          }
+        }
+
+        if (came) out.carryNotes.push({ row: rowNum, on: true });
+        put(rowNum, cell, en.status);
+        out.wrote.push({ id: targetId, status: en.status });
+        out.updated++;
       }
+      return out;
+    };
 
-      if (came) carryNotes.push({ row: rowNum, on: true });
-      colValues[rowNum - (headerRow + 1)][0] = en.status;
-      wrote.push({ id: targetId, status: en.status });
-      updated++;
-    }
-
-    if (updated > 0 || carryNotes.length > 0) {
-      sheet.getRange(headerRow + 1, attendanceCol, rowCount, 1).setValues(colValues);
-      carryNotes.forEach(function (x) {
-        var noteCell = sheet.getRange(x.row, attendanceCol);
-        noteCell.setNote(plcCarryNote_(noteCell.getNote(), x.on));
+    // 쓰기 직전에 다시 읽는다. 이 잠금은 앱끼리만 막는다 — 시트에서 사람이 줄을 넣거나 정렬하면
+    // 밀린 줄에 써서 남의 출석을 고친다. 줄이 그대로이고 쓸 사람의 칸도 그대로일 때만 쓴다.
+    // 다른 분의 칸은 아예 건드리지 않는다 (전에는 열을 통째로 다시 써서 그 사이 손으로 넣은 값이 지워질 수 있었다).
+    var now = read(), plan = decide(now);
+    for (var tries = 0; plan.cells.length; tries++) {
+      SpreadsheetApp.flush();
+      var again = read();
+      var same = again.head === sessionKey && again.ids.join("\n") === now.ids.join("\n") && plan.found.every(function (i) {
+        return String(again.values[i][0]) === String(now.values[i][0]);
       });
+      if (same) break;
+      if (tries === 2 || again.head !== sessionKey) return fail("출석부가 지금 바뀌는 중입니다. 잠시 뒤 다시 저장해 주세요.");
+      now = again;
+      plan = decide(now);
     }
+    var updated = plan.updated, notFound = plan.notFound, wrote = plan.wrote, kept = plan.kept, changed = plan.changed;
+    plan.cells.forEach(function (x) { sheet.getRange(x.row, attendanceCol).setValue(x.value); });
+    plan.carryNotes.forEach(function (x) {
+      var noteCell = sheet.getRange(x.row, attendanceCol);
+      noteCell.setNote(plcCarryNote_(noteCell.getNote(), x.on));
+    });
 
     // ── 2) DB 에 밀어넣는다 (사본). 실패해도 저장 자체는 성공이다.
     // 두고 온 칸(kept · changed)의 시트 값도 같이 민다 — DB 가 늦어서 생긴 일이니
@@ -1571,7 +1613,7 @@ function doPost(e) {
         ? (sessionKey + " 출석 " + updated + "건 저장" + (dbError ? " (DB 반영은 잠시 뒤)" : ""))
         : (kept.length || changed.length)
           ? "시트의 값(◎ 등)을 그대로 두었습니다."
-          : "일치하는 ID가 없습니다."
+          : "시트 출석부에 없는 분이라 저장하지 못했습니다 (빠졌거나 이름이 바뀐 분)."
     }));
   } catch (err) {
     return fail(err.message);

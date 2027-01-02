@@ -11,7 +11,7 @@
 // 읽기만 Supabase 에서 바로 한다 (빠르다). 쓰기는 반드시 GAS 를 거친다 —
 // 앱이 DB 를 직접 쓰면 시트와 두 곳에서 쓰는 꼴이 되어 반드시 어긋난다.
 
-import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=155';
+import { sbSelect, sbSelectAll, sbPostGas, getActiveCohortId, getCachedCohortId } from './supabase-config.js?v=156';
 
 export const MODULE_VERSION = 'members-data v66';
 
@@ -876,6 +876,10 @@ export async function updateAttendanceBatch(entries, sessionDate) {
       else if (h.current === '◎' && p.value === '◎') why.oldGas++;           // ◎ → O 를 모르는 GAS (v40 까지)
       else why.sheet++;
     }
+    // 시트 출석부에 없는 분 (빠졌거나 시트에서 이름이 바뀐 분). 저장되지 않았으니 화면도 되돌리고 말한다 —
+    // 전에는 말없이 '저장됨' 으로 보였다가 나중에 사라졌다.
+    const missing = previous.filter(p => (result?.notFound || []).includes(normalizeSheetId(p.row.name + p.row.phone)));
+    for (const p of missing) { p.row[p.mmdd] = p.value; heldIds.add(p.row._uuid); }
     if (heldIds.size) {
       writeCacheSync();
       notify({ type: 'attendance-held-back', count: heldIds.size });
@@ -894,6 +898,7 @@ export async function updateAttendanceBatch(entries, sessionDate) {
       // 시트에서 먼저 바뀌어 저장하지 않은 사람 (uuid). 그 칸은 이미 시트 값으로 바꿔 두었다.
       heldBack: [...heldIds],
       heldNote: [
+        missing.length ? `⚠️ ${missing.map(p => p.row.name).join(', ')} 님은 시트 출석부에 없어 저장하지 못했습니다` : '',
         why.carry  ? `${why.carry}명은 지난 기수 이수자라 ◎ 로 두었습니다` : '',
         why.oldGas ? `${why.oldGas}명은 ◎ 그대로입니다 — 웹앱(doGet)을 재배포해야 앱에서 O 로 바꿀 수 있습니다` : '',
         why.sheet  ? `${why.sheet}명은 시트에서 먼저 바뀌어 시트 값으로 맞췄습니다` : '',
@@ -1081,9 +1086,10 @@ export async function saveKimbap({ month, people, team, token, reason }) {
     }
     markLunch(state.members, state.kimbap, state.sessions);
     writeCacheSync();
-    const failed = (res.failed || []).map(f => ({ uuid: find(f.id)?._uuid, name: find(f.id)?.name || f.id, message: f.message }));
+    const failed = (res.failed || []).map(f => ({ uuid: find(f.id)?._uuid, name: find(f.id)?.name || f.id, message: f.message, gone: !!f.gone }));
     const w = getKimbapMonths()?.find(x => x.key === month);
-    if (team && !failed.length && !res.dbError && w) {
+    // 출석부에서 빠진 분(gone)은 다시 내도 똑같으므로 조는 낸 것으로 적힌다 (GAS v47 과 같은 규칙)
+    if (team && failed.every(f => f.gone) && !res.dbError && w) {
       const had = state.signup.teams.find(t => t.team === team && t.month === w.month);
       state.signup.teams = state.signup.teams.filter(t => t !== had).concat({
         month: w.month, team, weeks: [...new Set([...(had?.weeks || []), ...w.weeks])], by_admin: !!token,

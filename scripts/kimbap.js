@@ -7,8 +7,8 @@
 import {
     getKimbapMonths, getKimbapNotices, getKimbapSubmission, hasKimbap, saveKimbap, refreshKimbap,
     getMembers, getTeamMembers, getHostTeams, getSessions, getOnsite, isOnlineLocation, isTutorRole, subscribe,
-} from './members-data.js?v=155';
-import { adminDb, getAdminToken } from './admin-auth.js?v=155';
+} from './members-data.js?v=156';
+import { adminDb, getAdminToken } from './admin-auth.js?v=156';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -135,7 +135,7 @@ function createPills(root, onChange) {
                 }),
             });
             if (res.success) {
-                const bad = new Set(res.failed.map(f => f.uuid));
+                const bad = new Set(res.failed.filter(f => !f.gone).map(f => f.uuid));     // 빠진 분은 다시 눌러도 같다
                 for (const id of [...draft.keys()]) if (!bad.has(id)) draft.delete(id);
                 open = null;
             }
@@ -144,7 +144,7 @@ function createPills(root, onChange) {
     };
 }
 
-const failedText = (failed) => `저장하지 못한 분이 있습니다.\n${failed.map(f => `${f.name}: ${f.message}`).join('\n')}`;
+const failedText = (failed) => `다른 분들은 저장했고, 저장하지 못한 분이 있습니다.\n${failed.map(f => `${f.name}: ${f.message}`).join('\n')}`;
 
 // ============================================================================
 // 튜터
